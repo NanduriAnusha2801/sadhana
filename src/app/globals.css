@@ -1,0 +1,159 @@
+@import "tailwindcss";
+
+/* A phone held sideways */
+@custom-variant short (@media (orientation: landscape) and (max-height: 32rem));
+
+@theme inline {
+  --color-*: initial;
+  --color-white: #fff;
+  --color-ground: var(--ground);
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-kumkum: var(--kumkum);
+  --color-on-kumkum: var(--on-kumkum);
+  --color-saffron: var(--saffron);
+  --color-ember: var(--ember);
+  --color-gold: var(--gold);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-anek), var(--font-anek-telugu), var(--font-anek-devanagari), system-ui, sans-serif;
+  --font-display: var(--font-tiro), var(--font-tiro-deva), Georgia, serif;
+}
+
+/* Turmeric ivory, kumkum maroon, saffron, antique gold. */
+:root {
+  --ground: #fbf4e2;
+  --paper: #fffaf0;
+  --ink: #35150f;
+  --soft: #7a5748;
+  --line: #e6d5b3;
+  --kumkum: #74172a;
+  --on-kumkum: #fff4df;
+  --saffron: #d9641a;
+  --ember: #ab470b; /* saffron dark enough for small text */
+  --gold: #a87c2c;
+  --danger: #b3261e;
+  --track: #ecdcba;
+  --halo: #ffe3b0;
+  --cloth: #8a1c30;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="SYSTEM"] {
+    --ground: #1c0b0c;
+    --paper: #2a1214;
+    --ink: #f8e8cd;
+    --soft: #c9a78e;
+    --line: #4a2626;
+    --kumkum: #f0a04b;
+    --on-kumkum: #2a0d08;
+    --saffron: #f08a3c;
+  --ember: #f08a3c;
+    --gold: #d6ab58;
+    --danger: #ff8a7a;
+    --track: #452223;
+    --halo: #5c2415;
+    --cloth: #b8324a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="DARK"] {
+  --ground: #1c0b0c;
+  --paper: #2a1214;
+  --ink: #f8e8cd;
+  --soft: #c9a78e;
+  --line: #4a2626;
+  --kumkum: #f0a04b;
+  --on-kumkum: #2a0d08;
+  --saffron: #f08a3c;
+  --ember: #f08a3c;
+  --gold: #d6ab58;
+  --danger: #ff8a7a;
+  --track: #452223;
+  --halo: #5c2415;
+  --cloth: #b8324a;
+  color-scheme: dark;
+}
+
+@layer base {
+  html {
+    background: var(--ground);
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply min-h-dvh bg-ground font-sans text-base text-ink antialiased;
+    overscroll-behavior-y: none;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display font-normal text-balance;
+  }
+  button:not(:disabled),
+  summary,
+  label:has(input) {
+    cursor: pointer;
+  }
+  button,
+  a {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  :focus-visible {
+    outline: 3px solid var(--saffron);
+    outline-offset: 3px;
+  }
+}
+
+@layer components {
+  .field {
+    @apply min-h-12 w-full rounded-lg border border-line bg-paper px-3.5 py-2 text-ink;
+  }
+  .field[aria-invalid="true"] {
+    @apply border-danger;
+  }
+  .btn {
+    @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-full px-6 font-medium transition-[background-color,opacity,transform] duration-150 active:scale-[0.98] disabled:opacity-45 disabled:active:scale-100;
+  }
+  .btn-main {
+    @apply bg-kumkum text-on-kumkum hover:opacity-90;
+  }
+  .btn-quiet {
+    @apply border border-line bg-paper text-ink hover:border-gold;
+  }
+  .btn-danger {
+    @apply border-2 border-danger bg-transparent text-danger hover:bg-danger/10;
+  }
+  .btn-danger-solid {
+    @apply bg-danger text-ground hover:opacity-90;
+  }
+  .sheet {
+    @apply rounded-2xl border border-line/70 bg-paper/80 backdrop-blur-sm;
+    box-shadow: 0 18px 40px -28px rgb(74 30 10 / 0.45);
+  }
+}
+
+dialog::backdrop {
+  background: rgb(28 8 6 / 0.55);
+  backdrop-filter: blur(3px);
+}
+
+@keyframes flicker {
+  0%, 100% { transform: scale(1, 1); }
+  35% { transform: scale(0.95, 1.05) skewX(1.2deg); }
+  70% { transform: scale(1.03, 0.97) skewX(-1.2deg); }
+}
+.flame {
+  transform-origin: 50% 100%;
+  transform-box: fill-box;
+  animation: flicker 2.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}

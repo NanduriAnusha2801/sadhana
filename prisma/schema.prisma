@@ -1,0 +1,170 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// One row today. Every other table hangs off it, so adding real accounts
+/// later only means resolving a different user id in src/server/user.ts.
+model User {
+  id               String   @id @default(cuid())
+  /// Stable lookup key. "local" in single-user mode; an auth subject later.
+  key              String   @unique
+  timezone         String   @default("Asia/Kolkata")
+  theme            Theme    @default(LIGHT)
+  soundEnabled     Boolean  @default(true)
+  vibrationEnabled Boolean  @default(true)
+  quickAddEnabled  Boolean  @default(false)
+  quickAddAmounts  Int[]    @default([10, 27, 54, 108])
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  journeys      Journey[]
+  reminder      ReminderSettings?
+  subscriptions PushSubscription[]
+  deliveries    ReminderDelivery[]
+}
+
+enum Theme {
+  LIGHT
+  DARK
+  SYSTEM
+}
+
+enum JourneyStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum SlokaScript {
+  TELUGU
+  SANSKRIT
+  ENGLISH
+}
+
+/// At most one ACTIVE journey per user: enforced by a partial unique index
+/// in the migration (Prisma's schema language can't express it).
+model Journey {
+  id          String        @id @default(cuid())
+  userId      String
+  slokaName   String
+  slokaText   String        @default("")
+  slokaScript SlokaScript   @default(SANSKRIT)
+  totalDays   Int
+  dailyTarget Int
+  allowExtra  Boolean       @default(false)
+  startDate   DateTime      @db.Date
+  status      JourneyStatus @default(ACTIVE)
+  /// Calendar date (user's timezone) on which the journey was archived.
+  archivedOn  DateTime?     @db.Date
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  user  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  days  DailyPractice[]
+
+  @@index([userId, status])
+}
+
+/// One row per calendar day actually practised. Missed days have no row.
+model DailyPractice {
+  id          String    @id @default(cuid())
+  journeyId   String
+  date        DateTime  @db.Date
+  count       Int       @default(0)
+  /// Target in force that day, so later target changes don't rewrite history.
+  target      Int
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  journey Journey      @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+  events  CountEvent[]
+
+  @@unique([journeyId, date])
+}
+
+enum CountKind {
+  ADD
+  UNDO
+}
+
+/// Append-only log. The client generates the id, which makes retries and
+/// offline replays idempotent, and gives undo something exact to reverse.
+model CountEvent {
+  id         String    @id
+  seq        Int       @unique @default(autoincrement())
+  practiceId String
+  kind       CountKind
+  /// Repetitions actually applied, after the server clamps to the target.
+  applied    Int
+  undoneAt   DateTime?
+  tappedAt   DateTime
+  createdAt  DateTime  @default(now())
+
+  practice DailyPractice @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+
+  @@index([practiceId, seq])
+}
+
+enum ReminderMode {
+  INTERVAL
+  CUSTOM
+}
+
+/// Times are minutes after local midnight.
+model ReminderSettings {
+  userId           String       @id
+  enabled          Boolean      @default(false)
+  mode             ReminderMode @default(INTERVAL)
+  intervalMinutes  Int          @default(180)
+  startMinute      Int          @default(420)
+  endMinute        Int          @default(1320)
+  customTimes      Int[]        @default([420, 600, 780, 960, 1140, 1320])
+  soundEnabled     Boolean      @default(true)
+  vibrationEnabled Boolean      @default(true)
+  updatedAt        DateTime     @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model PushSubscription {
+  id            String    @id @default(cuid())
+  userId        String
+  endpoint      String    @unique
+  p256dh        String
+  auth          String
+  userAgent     String    @default("")
+  failureCount  Int       @default(0)
+  lastSuccessAt DateTime?
+  createdAt     DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+enum DeliveryStatus {
+  SENDING
+  SENT
+  FAILED
+}
+
+/// One row per reminder slot per day. The unique key is what stops two
+/// overlapping cron runs from sending the same reminder twice.
+model ReminderDelivery {
+  id        String         @id @default(cuid())
+  userId    String
+  date      DateTime       @db.Date
+  slot      Int
+  status    DeliveryStatus @default(SENDING)
+  attempts  Int            @default(1)
+  claimedAt DateTime       @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date, slot])
+}

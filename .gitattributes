@@ -1,0 +1,4 @@
+# Migration checksums depend on exact bytes, so never convert line endings.
+* text=auto eol=lf
+*.png binary
+*.webp binary
