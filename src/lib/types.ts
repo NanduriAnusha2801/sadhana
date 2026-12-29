@@ -10,17 +10,21 @@ export interface DayRecord {
   target: number;
 }
 
+/** Days from `from` up to, not including, `to`. Null: still paused. */
+export interface Pause {
+  from: IsoDate;
+  to: IsoDate | null;
+}
+
 export interface JourneyData {
   id: string;
-  slokaName: string;
-  slokaText: string;
-  slokaScript: SlokaScript;
   totalDays: number;
   dailyTarget: number;
   allowExtra: boolean;
   startDate: IsoDate;
   archivedOn: IsoDate | null;
   records: DayRecord[];
+  pauses: Pause[];
 }
 
 export interface Preferences {
@@ -41,6 +45,42 @@ export interface ReminderPreferences {
   customTimes: number[];
   soundEnabled: boolean;
   vibrationEnabled: boolean;
+  /** Empty: a built-in gentle message. */
+  message: string;
+}
+
+export interface SlokaDetails {
+  name: string;
+  text: string;
+  script: SlokaScript;
+  description: string;
+  icon: string;
+}
+
+/** A sloka in practice, with its current journey. */
+export interface SlokaData extends SlokaDetails {
+  id: string;
+  reminders: ReminderPreferences;
+  journey: JourneyData;
+  /** Today's latest events, oldest first. */
+  recentEvents: RecentEvent[];
+}
+
+export interface SlokaHistory extends SlokaDetails {
+  id: string;
+  archived: boolean;
+  /** Newest first, without the current journey. */
+  earlier: JourneyData[];
+}
+
+export interface SecurityState {
+  passcodeSet: boolean;
+  numeric: boolean;
+  autoLockMinutes: number | null;
+  /** The server has a recovery key (APP_PASSCODE). */
+  recoveryAvailable: boolean;
+  /** This device signed in with it, so a new passcode is due. Null: as before. */
+  viaRecovery: boolean | null;
 }
 
 /** A repetition event as stored on the server, newest last. */
@@ -56,15 +96,15 @@ export interface Snapshot {
   serverNow: string;
   today: IsoDate;
   preferences: Preferences;
-  reminders: ReminderPreferences;
-  journey: JourneyData | null;
-  recentEvents: RecentEvent[];
+  slokas: SlokaData[];
+  security: SecurityState;
   vapidPublicKey: string | null;
 }
 
 /** A tap waiting to reach the server. `id` makes delivery idempotent. */
 export type CountOp = {
   id: string;
+  slokaId?: string;
   journeyId: string;
   /** ISO instant of the tap, corrected for device clock skew. */
   at: string;

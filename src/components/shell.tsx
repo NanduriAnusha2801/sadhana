@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { usePractice } from "@/client/practice";
 import { plural } from "@/lib/format";
+import { AutoLock, LockScreen } from "./lock";
 import { PwaSetup } from "./pwa";
 
 const LINKS = [
@@ -16,9 +17,13 @@ const LINKS = [
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
+/** Sloka pages sit under Journey, and each mala under Chant. */
+const isCurrent = (path: string, href: string) => path === href || (href !== "/" && path.startsWith(`${href}/`)) || (href === "/journey" && path.startsWith("/slokas/"));
+
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
-  const { online, waiting, notice, notify } = usePractice();
+  const { online, waiting, notice, notify, locked, security } = usePractice();
+  if (locked) return <LockScreen />;
   return (
     <div className="lg:grid lg:grid-cols-[15rem_1fr]">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-paper focus:p-3">
@@ -29,7 +34,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <p className="px-3 text-soft">Sacred daily practice</p>
         <nav aria-label="Main" className="mt-10 space-y-1">
           {LINKS.map(({ href, label, icon: Icon }) => (
-            <Link key={href} href={href} aria-current={path === href ? "page" : undefined} className="flex min-h-12 items-center gap-3 rounded-lg px-3 text-lg text-soft hover:text-ink aria-[current]:bg-gold/15 aria-[current]:text-ink">
+            <Link key={href} href={href} aria-current={isCurrent(path, href) ? "page" : undefined} className="flex min-h-12 items-center gap-3 rounded-lg px-3 text-lg text-soft hover:text-ink aria-[current]:bg-gold/15 aria-[current]:text-ink">
               <Icon size={21} strokeWidth={1.7} aria-hidden /> {label}
             </Link>
           ))}
@@ -47,6 +52,14 @@ export function Shell({ children }: { children: ReactNode }) {
             )}
           </div>
         )}
+        {security.viaRecovery && (
+          <p role="status" className="border-b border-line bg-gold/15 px-5 py-2.5">
+            You signed in with the recovery key.{" "}
+            <Link href="/settings#security" className="font-medium underline underline-offset-4">
+              Choose a new passcode
+            </Link>
+          </p>
+        )}
         <main id="main" className="mx-auto max-w-5xl px-5 pt-7 pb-[calc(8rem+env(safe-area-inset-bottom))] lg:px-10 lg:py-12">
           {children}
         </main>
@@ -54,11 +67,12 @@ export function Shell({ children }: { children: ReactNode }) {
 
       <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-line bg-paper/95 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur lg:hidden">
         {LINKS.map(({ href, label, icon: Icon }) => (
-          <Link key={href} href={href} aria-current={path === href ? "page" : undefined} className="flex min-h-16 flex-col items-center justify-center gap-1 text-[0.8125rem] text-soft aria-[current]:font-semibold aria-[current]:text-kumkum">
-            <Icon size={22} strokeWidth={path === href ? 2.2 : 1.6} aria-hidden /> {label}
+          <Link key={href} href={href} aria-current={isCurrent(path, href) ? "page" : undefined} className="flex min-h-16 flex-col items-center justify-center gap-1 text-[0.8125rem] text-soft aria-[current]:font-semibold aria-[current]:text-kumkum">
+            <Icon size={22} strokeWidth={isCurrent(path, href) ? 2.2 : 1.6} aria-hidden /> {label}
           </Link>
         ))}
       </nav>
+      <AutoLock />
       <PwaSetup />
     </div>
   );

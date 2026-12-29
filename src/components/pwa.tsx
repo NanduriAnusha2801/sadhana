@@ -23,7 +23,14 @@ export const installStore = {
 };
 
 export function PwaSetup() {
-  const { vapidPublicKey, reminders } = usePractice();
+  const { vapidPublicKey, slokas } = usePractice();
+  const ids = slokas.map((s) => s.id).join();
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const pages = ids ? ids.split(",").flatMap((id) => [`/practice/${id}`, `/slokas/${id}`]) : [];
+    navigator.serviceWorker.ready.then((r) => r.active?.postMessage({ type: "save-offline", pages })).catch(() => {});
+  }, [ids]);
+
   useEffect(() => {
     const offer = (e: Event) => {
       e.preventDefault();
@@ -37,10 +44,7 @@ export function PwaSetup() {
       navigator.serviceWorker
         .register(`/sw.js?v=${version}`)
         .then(() => navigator.serviceWorker.ready)
-        .then((registration) => {
-          registration.active?.postMessage("save-offline");
-          return healPush(vapidPublicKey, reminders.enabled);
-        })
+        .then(() => healPush(vapidPublicKey, slokas.some((s) => s.reminders.enabled)))
         .catch((error) => console.warn("Service worker or push setup failed", error));
     }
     return () => {

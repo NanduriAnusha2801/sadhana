@@ -1,6 +1,6 @@
 # Sadhana – Sacred Daily Practice
 
-A sloka-chanting companion: a digital rudraksha mala that counts for you, a journey of days, and gentle reminders that stop once the day's target is reached. Starts at 45 days × 1,000 repetitions with reminders every 3 hours from 7 AM to 10 PM; everything is editable.
+A sloka-chanting companion: a digital rudraksha mala that counts for you, a journey of days, and gentle reminders that stop once the day's target is reached. Practise as many slokas side by side as you like, each with its own target, dates, reminders and history. A new one starts at 45 days × 1,000 repetitions with reminders every 3 hours from 7 AM to 10 PM; everything is editable.
 
 Next.js 16 (App Router), TypeScript, Tailwind CSS 4, Framer Motion, Prisma 7, PostgreSQL, Web Push. Requires Node 22.12 or newer.
 
@@ -38,16 +38,33 @@ The database tests start their own throwaway PostgreSQL. Set `TEST_DATABASE_URL`
    | --- | --- |
    | `DATABASE_URL` | Neon pooled string |
    | `DIRECT_URL` | Neon direct string (used for migrations) |
-   | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`, `APP_PASSCODE` | From `npm run keys`. Use different ones from your local `.env`. The app refuses to run on Vercel without a passcode |
+   | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`, `APP_PASSCODE` | From `npm run keys`. Use different ones from your local `.env`. `APP_PASSCODE` is the recovery key (see Passcode); the app refuses to run on Vercel without it |
    | `VAPID_SUBJECT` | Optional. Defaults to the site's address |
 
    Apply them to the **Production** environment only.
 
 4. Deploy. Production builds run the migrations; preview builds never do. Functions run in Singapore (`regions` in `vercel.json`); change it to match your database's region.
 5. Set up the reminder schedule, below.
-6. Open the site on your phone, install it, then turn on reminders under **Reminders**.
+6. Open the site on your phone and enter the recovery key once. The app then asks you to create your own passcode and first sloka. Install it, and turn on reminders under **Reminders**.
 
 Keep the VAPID keys stable: changing them invalidates existing subscriptions until each device next opens the app.
+
+## Passcode
+
+Create it during setup or under **Settings → Security**: a PIN of 6 or more digits, or a phrase of 8 or more characters. There you can also change it, turn it off, lock at once, or lock after a chosen time without a touch.
+
+- **Forgotten it?** On the lock screen choose **Forgot passcode?** and enter `APP_PASSCODE` from your server's settings. You then choose a new passcode. Nothing in your practice is lost. Without that key there is no way in short of clearing the `AppSecurity` table yourself, so keep a copy in a password manager.
+- Only a salted scrypt hash is stored. Sessions live on the server behind an HTTP-only cookie, last 180 days unused, and end on every other device when the passcode changes.
+- After 5 wrong attempts an address waits 1 minute, then longer, up to an hour. All addresses together get 100 wrong passcodes a day; after that only the recovery key works until the day passes.
+- Turning the passcode off keeps `APP_PASSCODE` guarding new devices, if it is set.
+- Locking removes the readable copy of your practice from the device, so unlocking needs a connection. Taps you made offline stay and are sent afterwards. If you often chant offline, choose a longer auto-lock time.
+
+## Several slokas
+
+- With one sloka, Today shows its mala. With more, it lists each one with its own progress.
+- **Pause** passes over the days you rest, moving the end date out. **Archive** keeps the history and stops reminders. **Restart** begins at day 1 and keeps the old journey, unless you tick delete. **Delete** erases that sloka only.
+- Each reminder names its sloka and opens its mala. Slokas due at the same time send one notification each.
+- A tap records which journey it was made for, so switching, syncing late or deleting another sloka can't move it. Taps waiting for a journey that no longer exists are dropped, and the app says so.
 
 ## Reminder scheduling
 
@@ -57,13 +74,13 @@ Keep the VAPID keys stable: changing them invalidates existing subscriptions unt
 
 | Option | Cost | Punctuality |
 | --- | --- | --- |
-| **cron-job.org** or a similar service: GET `https://your-app/api/cron/reminders` every 5 minutes with header `Authorization: Bearer <CRON_SECRET>` | Free | Within about 5 minutes. Recommended |
+| **cron-job.org** or a similar service: GET `https://your-app/api/cron/reminders` every 15 minutes with header `Authorization: Bearer <CRON_SECRET>` | Free | Within about 15 minutes. Recommended |
 | **GitHub Actions**: `.github/workflows/reminders.yml` is included. Add the `APP_URL` and `CRON_SECRET` repository secrets | Free for public repos; private repos use Actions minutes | Often 5–30 minutes late, and occasionally skipped |
 | **Vercel Pro**: change the schedule in `vercel.json` to `*/5 * * * *` | Paid | Within about 5 minutes |
 
 A slot can still be sent up to 90 minutes late; after that it is skipped. While the app is open it also asks the server to check when a reminder time passes.
 
-Calling every 5 minutes keeps a Neon database from sleeping, which uses up free compute hours. Every 15 minutes is a good compromise.
+Calling every 5 minutes is more punctual but keeps a Neon database from sleeping, which uses up free compute hours. Every 15 minutes is a good compromise.
 
 ## How counting stays correct
 
@@ -72,17 +89,17 @@ Calling every 5 minutes keeps a Neon database from sleeping, which uses up free 
 - Taps are filed under the day they were made in your timezone, even if they arrive after midnight.
 - Two taps within 150 ms count as one (`TAP_GUARD_MS` in `src/lib/defaults.ts`).
 - A changed target applies from today. Earlier days keep the target they had. Raising it above today's count reopens a completed day.
-- Dates can't be edited to exclude a day you chanted. Resetting a journey archives it unless you tick delete.
+- Dates can't be edited to exclude a day you chanted. Restarting a journey archives it unless you tick delete.
 - Overall progress is repetitions done out of the journey's total. Missed days still pass; extend the journey if you want to make them up.
 
 ## Limitations
 
 - **iPhone and iPad:** notifications need iOS 16.4+ and the app added to the Home Screen. Web apps can't vibrate the phone.
-- **Offline:** open the app once while connected first. Counting and undo work offline; settings, resets and history deletion don't. Waiting taps are sent when the app is next open, not in the background. Clearing site data before then loses them.
+- **Offline:** open the app once while connected first. Counting, undo and switching slokas work offline; adding, editing, pausing and settings don't. Waiting taps are sent when the app is next open, not in the background. Clearing site data before then loses them.
 - **After counting offline,** the server can't know the target was reached until you reconnect, so a reminder may still arrive.
 - **Sound and vibration of notifications** are ultimately controlled by the device. Browsers don't allow a silent notification that vibrates.
 - **Battery savers** on some Android phones delay push messages. Exempt the browser or app if reminders arrive late.
-- **Accounts:** single user, with an optional passcode. For real accounts, resolve the signed-in user in `src/server/user.ts`; all data is already keyed by user. The passcode has only a delay against guessing, no lockout, so make it long.
+- **Accounts:** single user. For real accounts, resolve the signed-in user in `appUserId` (`src/server/auth.ts`); all data is already keyed by user.
 
 ## Layout
 

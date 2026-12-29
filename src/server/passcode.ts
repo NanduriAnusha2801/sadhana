@@ -1,14 +1,29 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from "node:crypto";
 
-export const UNLOCK_COOKIE = "sadhana_unlock";
+const COST = { N: 2 ** 15, r: 8, p: 1 };
 
-export const passcodeRequired = () => Boolean(process.env.APP_PASSCODE);
+const derive = (passcode: string, salt: Buffer, cost: { N: number; r: number; p: number }) =>
+  new Promise<Buffer>((resolve, reject) => {
+    const options: ScryptOptions = { ...cost, maxmem: 256 * cost.N * cost.r };
+    scrypt(passcode, salt, 32, options, (error, key) => (error ? reject(error) : resolve(key)));
+  });
 
-/** Cookie value proving the passcode was entered. Changes with the passcode. */
-export const unlockToken = () => createHmac("sha256", process.env.APP_PASSCODE ?? "").update("sadhana-unlock-v1").digest("hex");
+/** Slow, salted hash. The cost travels with it so it can be raised later. */
+export async function hashPasscode(passcode: string): Promise<string> {
+  const salt = randomBytes(16);
+  const key = await derive(passcode, salt, COST);
+  return ["scrypt", COST.N, COST.r, COST.p, salt.toString("base64url"), key.toString("base64url")].join("$");
+}
+
+export async function verifyPasscode(passcode: string, stored: string): Promise<boolean> {
+  const [scheme, N, r, p, salt, key] = stored.split("$");
+  if (scheme !== "scrypt") return false;
+  const expected = Buffer.from(key, "base64url");
+  const actual = await derive(passcode, Buffer.from(salt, "base64url"), { N: Number(N), r: Number(r), p: Number(p) });
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+export const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
 /** Constant-time comparison for any two strings. */
-export function safeEqual(a: string, b: string) {
-  const hash = (s: string) => createHmac("sha256", "compare").update(s).digest();
-  return timingSafeEqual(hash(a), hash(b));
-}
+export const safeEqual = (a: string, b: string) => timingSafeEqual(Buffer.from(sha256(a)), Buffer.from(sha256(b)));

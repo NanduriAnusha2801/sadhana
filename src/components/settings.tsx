@@ -1,36 +1,27 @@
 "use client";
 
 import { Download, Plus, X } from "lucide-react";
+import Link from "next/link";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { usePractice } from "@/client/practice";
 import { isIos, isStandalone } from "@/client/push";
-import { num } from "@/lib/format";
-import type { JourneyInput } from "@/lib/schemas";
 import type { Preferences } from "@/lib/types";
-import { Begin } from "./begin";
-import { Confirm } from "./confirm";
 import { Field, Section, Toggle } from "./form";
-import { JourneyForm } from "./journey-form";
 import { installStore } from "./pwa";
+import { SecuritySettings } from "./security";
 
 const never = () => () => {};
 
 export function SettingsView() {
-  const { journey, view, today, preferences: saved, mutate, online } = usePractice();
+  const { slokas, preferences: saved, mutate, online } = usePractice();
   // Controls move at once; if saving fails they return to the saved value.
   const [draft, setDraft] = useState<Partial<Preferences>>({});
   const preferences = { ...saved, ...draft };
   const [error, setError] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"day" | "journey" | null>(null);
-  const [next, setNext] = useState<JourneyInput | null>(null);
-  const [erase, setErase] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [amount, setAmount] = useState("");
   const install = useSyncExternalStore(installStore.subscribe, installStore.get, () => null);
   const device = useSyncExternalStore(never, () => (isStandalone() ? "installed" : isIos() ? "ios" : "other"), () => "other");
   const zones = useMemo(() => [...new Set([saved.timezone, "Asia/Kolkata", ...Intl.supportedValuesOf("timeZone")])], [saved.timezone]);
-
-  if (!journey || !view) return <Begin />;
 
   const save = async (patch: Partial<Preferences>) => {
     setError(null);
@@ -43,21 +34,6 @@ export function SettingsView() {
     setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k, v]) => patch[k as keyof Preferences] !== v)));
   };
 
-  async function confirm() {
-    setBusy(true);
-    setError(null);
-    try {
-      if (dialog === "day") await mutate("/api/practice/reset", "POST", { confirm: true });
-      else await mutate("/api/journey", "POST", { ...next, previous: erase ? "delete" : "archive" });
-      setDialog(null);
-      setErase(false);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const extra = Number(amount);
   const canAdd = Number.isInteger(extra) && extra >= 2 && extra <= 1080 && preferences.quickAddAmounts.length < 6;
 
@@ -65,15 +41,29 @@ export function SettingsView() {
     <div>
       <h1 className="mb-8 text-4xl sm:text-5xl">Settings</h1>
       {!online && <p className="mb-6 text-soft">You&apos;re offline. Settings can be changed once you reconnect.</p>}
-      {error && !dialog && (
+      {error && (
         <p role="alert" className="mb-6 text-danger">
           {error}
         </p>
       )}
 
-      <Section title="This journey">
-        <JourneyForm key={journey.id} from={journey} startDate={journey.startDate} submitLabel="Save journey" onSubmit={(input) => mutate("/api/journey", "PATCH", input)} />
-        <p className="text-soft">A new target applies from today. Earlier days keep their counts and the target they had.</p>
+      <Section title="Your slokas">
+        <ul className="divide-y divide-line border-y border-line">
+          {slokas.map((s) => (
+            <li key={s.id} className="flex items-center justify-between gap-4 py-1">
+              <Link href={`/slokas/${s.id}`} className="flex min-h-12 min-w-0 flex-1 items-center font-medium break-words">
+                {s.name}
+              </Link>
+              <Link href={`/slokas/${s.id}/edit`} aria-label={`Edit ${s.name}`} className="flex min-h-12 items-center px-3 text-ember">
+                Edit
+              </Link>
+            </li>
+          ))}
+        </ul>
+        <p className="text-soft">Open a sloka to pause, extend, restart, reset or archive it.</p>
+        <Link href="/slokas/new" className="btn btn-quiet">
+          <Plus size={18} aria-hidden /> Add new sloka
+        </Link>
       </Section>
 
       <Section title="While chanting">
@@ -147,52 +137,9 @@ export function SettingsView() {
         </div>
       </Section>
 
-      <Section title="New journey" id="new-journey">
-        <p className="text-soft">Starts again from day 1 with the vow you set here. Your current journey moves to Earlier journeys with all its counts.</p>
-        <details open={view.phase === "finished" || undefined} className="rounded-2xl border border-danger/40 p-5">
-          <summary className="font-medium text-danger">Reset the entire journey</summary>
-          <div className="pt-5">
-            <JourneyForm
-              key={`new-${journey.id}`}
-              from={journey}
-              startDate={today}
-              submitLabel="Reset and start new"
-              onSubmit={async (input) => {
-                setNext(input);
-                setError(null);
-                setDialog("journey");
-              }}
-            />
-          </div>
-        </details>
+      <Section title="Security" id="security">
+        <SecuritySettings />
       </Section>
-
-      <Section title="Today's count">
-        <p className="text-soft">Sets today back to zero. Every other day stays as it is.</p>
-        <button
-          className="btn btn-danger"
-          disabled={!view.today?.count}
-          onClick={() => {
-            setError(null);
-            setDialog("day");
-          }}
-        >
-          Reset today&apos;s count
-        </button>
-      </Section>
-
-      <Confirm open={dialog === "day"} title="Reset today's count?" action="Reset today" busy={busy} error={error} onConfirm={confirm} onClose={() => setDialog(null)}>
-        <p>Today&apos;s {num(view.today?.count ?? 0)} repetitions will go back to zero. This can&apos;t be undone. Your other days aren&apos;t affected.</p>
-      </Confirm>
-      <Confirm open={dialog === "journey"} title="Reset the entire journey?" action={erase ? "Delete and start new" : "Archive and start new"} busy={busy} error={error} onConfirm={confirm} onClose={() => setDialog(null)}>
-        <p>
-          You&apos;ll start from day 1 of {next?.totalDays}, with {num(next?.dailyTarget ?? 0)} repetitions a day. The current journey ({num(view.totalRepetitions)} repetitions, {view.completedDays} days completed) {erase ? "will be erased for good." : "will be kept under Earlier journeys."}
-        </p>
-        <label className="flex min-h-11 items-center gap-3 text-ink">
-          <input type="checkbox" className="size-5 accent-[var(--danger)]" checked={erase} onChange={(e) => setErase(e.target.checked)} />
-          Delete the current journey instead of keeping it
-        </label>
-      </Confirm>
     </div>
   );
 }

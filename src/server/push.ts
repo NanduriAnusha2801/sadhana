@@ -96,14 +96,13 @@ export async function removeSubscription(userId: string, endpoint: string) {
 
 export async function sendTest(userId: string): Promise<PushReport> {
   if (!pushConfigured()) throw new AppError("Push isn't set up on the server: add the VAPID keys (see README).", 503);
-  const settings = await db().reminderSettings.findUnique({ where: { userId } });
   const report = await pushToUser(userId, {
     title: "Sadhana",
     body: "Notifications are working. Your reminders will look like this.",
     url: "/practice",
     tag: "sadhana-test",
-    sound: settings?.soundEnabled ?? true,
-    vibrate: settings?.vibrationEnabled ?? true,
+    sound: true,
+    vibrate: true,
   });
   if (!report.delivered)
     throw new AppError("The notification couldn't be delivered. Turn notifications off and on again on this device, then retry.", 502);

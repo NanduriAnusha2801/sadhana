@@ -22,10 +22,10 @@ model User {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
-  journeys      Journey[]
-  reminder      ReminderSettings?
+  slokas        Sloka[]
   subscriptions PushSubscription[]
-  deliveries    ReminderDelivery[]
+  security      AppSecurity?
+  sessions      AppSession[]
 }
 
 enum Theme {
@@ -45,14 +45,39 @@ enum SlokaScript {
   ENGLISH
 }
 
-/// At most one ACTIVE journey per user: enforced by a partial unique index
+enum SlokaStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+/// A practice: what is chanted. How long and how much lives on its journeys,
+/// so restarting keeps the earlier ones. "Completed" and "paused" are derived
+/// from the current journey rather than stored twice.
+model Sloka {
+  id          String      @id @default(uuid())
+  userId      String
+  name        String
+  text        String      @default("")
+  script      SlokaScript @default(SANSKRIT)
+  description String      @default("")
+  icon        String      @default("om")
+  status      SlokaStatus @default(ACTIVE)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  journeys   Journey[]
+  reminder   SlokaReminder?
+  deliveries ReminderDelivery[]
+
+  @@index([userId, status])
+}
+
+/// At most one ACTIVE journey per sloka: enforced by a partial unique index
 /// in the migration (Prisma's schema language can't express it).
 model Journey {
   id          String        @id @default(cuid())
-  userId      String
-  slokaName   String
-  slokaText   String        @default("")
-  slokaScript SlokaScript   @default(SANSKRIT)
+  slokaId     String
   totalDays   Int
   dailyTarget Int
   allowExtra  Boolean       @default(false)
@@ -63,10 +88,24 @@ model Journey {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
-  user  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  days  DailyPractice[]
+  sloka  Sloka           @relation(fields: [slokaId], references: [id], onDelete: Cascade)
+  days   DailyPractice[]
+  pauses JourneyPause[]
 
-  @@index([userId, status])
+  @@index([slokaId, status])
+}
+
+/// Days from startedOn up to (not including) endedOn don't use up the
+/// journey, unless something was chanted on them. No endedOn: paused now.
+model JourneyPause {
+  id        String    @id @default(cuid())
+  journeyId String
+  startedOn DateTime  @db.Date
+  endedOn   DateTime? @db.Date
+
+  journey Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+
+  @@index([journeyId])
 }
 
 /// One row per calendar day actually practised. Missed days have no row.
@@ -116,9 +155,9 @@ enum ReminderMode {
 }
 
 /// Times are minutes after local midnight.
-model ReminderSettings {
-  userId           String       @id
-  enabled          Boolean      @default(false)
+model SlokaReminder {
+  slokaId          String       @id
+  enabled          Boolean      @default(true)
   mode             ReminderMode @default(INTERVAL)
   intervalMinutes  Int          @default(180)
   startMinute      Int          @default(420)
@@ -126,9 +165,11 @@ model ReminderSettings {
   customTimes      Int[]        @default([420, 600, 780, 960, 1140, 1320])
   soundEnabled     Boolean      @default(true)
   vibrationEnabled Boolean      @default(true)
+  /// Empty: one of the built-in gentle messages.
+  message          String       @default("")
   updatedAt        DateTime     @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sloka Sloka @relation(fields: [slokaId], references: [id], onDelete: Cascade)
 }
 
 model PushSubscription {
@@ -153,18 +194,54 @@ enum DeliveryStatus {
   FAILED
 }
 
-/// One row per reminder slot per day. The unique key is what stops two
+/// One row per sloka, day and reminder slot. The unique key is what stops two
 /// overlapping cron runs from sending the same reminder twice.
 model ReminderDelivery {
   id        String         @id @default(cuid())
-  userId    String
+  slokaId   String
   date      DateTime       @db.Date
   slot      Int
   status    DeliveryStatus @default(SENDING)
   attempts  Int            @default(1)
   claimedAt DateTime       @default(now())
 
+  sloka Sloka @relation(fields: [slokaId], references: [id], onDelete: Cascade)
+
+  @@unique([slokaId, date, slot])
+}
+
+/// The app passcode. No passcodeHash means protection is off (or not set up).
+model AppSecurity {
+  userId          String   @id
+  /// scrypt, with its own salt and cost: see src/server/passcode.ts.
+  passcodeHash    String?
+  /// Lets the lock screen open a number pad.
+  numeric         Boolean  @default(false)
+  autoLockMinutes Int?
+  updatedAt       DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// A signed-in device. Only a hash of its cookie is kept.
+model AppSession {
+  tokenHash    String   @id
+  userId       String
+  /// Signed in with the recovery key: may set a passcode without the old one.
+  viaRecovery  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  lastActiveAt DateTime @default(now())
+  expiresAt    DateTime
+
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, date, slot])
+  @@index([userId])
+}
+
+/// Failed passcode attempts, per network address and overall.
+model AuthThrottle {
+  key         String    @id
+  failures    Int       @default(0)
+  lastFailure DateTime  @default(now())
+  lockedUntil DateTime?
 }

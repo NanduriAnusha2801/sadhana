@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { buildJourneyView } from "@/lib/journey";
 import { db } from "@/server/db";
-import { updateJourney } from "@/server/journeys";
-import { resetToday, syncOps } from "@/server/practice";
+import { syncOps } from "@/server/practice";
 import { getSnapshot } from "@/server/snapshot";
-import { add, countOn, newJourney, noon, undo } from "./helpers";
+import { actOnSloka, updateSloka } from "@/server/slokas";
+import { add, countOn, journeyOf, newJourney, noon, plan, undo } from "./helpers";
 
 const D1 = "2026-01-01";
 const D2 = "2026-01-02";
@@ -69,7 +69,7 @@ describe("undo", () => {
     const { snapshot } = await syncOps(userId, [undo(journeyId, now)], now);
     expect(countOn(snapshot, D1)).toBe(1);
     expect((await db().dailyPractice.findFirstOrThrow({ where: { journeyId } })).completedAt).toBeNull();
-    expect(buildJourneyView(snapshot.journey!, D1).today!.status).toBe("active");
+    expect(buildJourneyView(journeyOf(snapshot), D1).today!.status).toBe("active");
   });
 
   it("works on taps from the same batch and from earlier ones together", async () => {
@@ -77,7 +77,7 @@ describe("undo", () => {
     await syncOps(userId, [add(journeyId, now, 10)], now);
     const { snapshot } = await syncOps(userId, [add(journeyId, now), undo(journeyId, now), undo(journeyId, now), add(journeyId, now)], now);
     expect(countOn(snapshot, D1)).toBe(1);
-    expect(snapshot.recentEvents.filter((e) => e.undoable)).toHaveLength(1);
+    expect(snapshot.slokas[0].recentEvents.filter((e) => e.undoable)).toHaveLength(1);
   });
 });
 
@@ -126,7 +126,7 @@ describe("day rollover", () => {
     await syncOps(userId, [add(journeyId, now, 350)], now);
     const next = await getSnapshot(userId, noon(D2));
     expect(next.today).toBe(D2);
-    const view = buildJourneyView(next.journey!, next.today);
+    const view = buildJourneyView(journeyOf(next), next.today);
     expect(view.today).toMatchObject({ day: 2, count: 0, status: "active" });
     expect(view.days[0]).toMatchObject({ count: 350, status: "incomplete" });
   });
@@ -134,12 +134,12 @@ describe("day rollover", () => {
 
 describe("reset today", () => {
   it("clears only today, and late retries stay ignored", async () => {
-    const { userId, journeyId } = await newJourney();
+    const { userId, slokaId, journeyId } = await newJourney();
     await syncOps(userId, [add(journeyId, now, 100)], now);
     const today = noon(D2);
     const tap = add(journeyId, today, 27);
     await syncOps(userId, [tap], today);
-    const snapshot = await resetToday(userId, today);
+    const snapshot = await actOnSloka(userId, slokaId, { action: "reset-today" }, today);
     expect(countOn(snapshot, D1)).toBe(100);
     expect(countOn(snapshot, D2)).toBe(0);
     const retry = await syncOps(userId, [tap, undo(journeyId, today)], today);
@@ -150,18 +150,18 @@ describe("reset today", () => {
 
 describe("changing the target mid-journey", () => {
   it("applies from today and leaves past days alone", async () => {
-    const { userId, journeyId } = await newJourney({ dailyTarget: 100 });
+    const { userId, slokaId, journeyId } = await newJourney({ dailyTarget: 100 });
     await syncOps(userId, [add(journeyId, now, 100)], now);
     const today = noon(D2);
     await syncOps(userId, [add(journeyId, today, 60)], today);
-    const lowered = await updateJourney(userId, { dailyTarget: 50 }, today);
-    let view = buildJourneyView(lowered.journey!, D2);
+    const lowered = await updateSloka(userId, slokaId, { plan: { ...plan, dailyTarget: 50 } }, today);
+    let view = buildJourneyView(journeyOf(lowered), D2);
     expect(view.days.slice(0, 2).map((d) => [d.status, d.count, d.target])).toEqual([
       ["completed", 100, 100],
       ["completed", 60, 50],
     ]);
-    const raised = await updateJourney(userId, { dailyTarget: 200 }, today);
-    view = buildJourneyView(raised.journey!, D2);
+    const raised = await updateSloka(userId, slokaId, { plan: { ...plan, dailyTarget: 200 } }, today);
+    view = buildJourneyView(journeyOf(raised), D2);
     expect(view.days[0].status).toBe("completed");
     expect(view.today).toMatchObject({ status: "active", count: 60, target: 200 });
   });

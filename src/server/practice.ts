@@ -1,10 +1,10 @@
-import { addDays, fromDbDate, localTime, toDbDate, type IsoDate } from "@/lib/dates";
+import { localTime, toDbDate, type IsoDate } from "@/lib/dates";
+import { acceptsDate } from "@/lib/journey";
 import { applyStep, isComplete, type CountState } from "@/lib/counting";
 import type { CountOp, SyncResult } from "@/lib/types";
 import type { CountKind } from "@/generated/prisma/client";
 import type { Tx } from "./db";
-import { AppError } from "./errors";
-import { getSnapshot } from "./snapshot";
+import { getSnapshot, journeyParts, toJourneyData } from "./snapshot";
 import { withUserLock } from "./user";
 
 interface OpenDay {
@@ -50,12 +50,19 @@ async function openDay(tx: Tx, journeyId: string, dailyTarget: number, date: Iso
 export function syncOps(userId: string, ops: CountOp[], now = new Date()): Promise<SyncResult> {
   return withUserLock(userId, async (tx, user) => {
     const results: SyncResult["results"] = [];
-    const journey = await tx.journey.findFirst({ where: { userId, status: "ACTIVE" } });
+    const today = localTime(user.timezone, now).date;
+    // Only journeys in progress, and only this user's: a tap for anything
+    // archived, deleted or unknown finds nothing here and is rejected.
+    const found = await tx.journey.findMany({
+      where: { id: { in: [...new Set(ops.map((o) => o.journeyId))] }, status: "ACTIVE", sloka: { userId, status: "ACTIVE" } },
+      include: journeyParts,
+    });
+    const journeys = new Map(found.map((j) => [j.id, { slokaId: j.slokaId, ...toJourneyData(j) }]));
     const seen = new Set(
       (await tx.countEvent.findMany({ where: { id: { in: ops.map((o) => o.id) } }, select: { id: true } })).map((e) => e.id),
     );
     const undoDepth = ops.filter((o) => o.kind === "UNDO").length;
-    const days = new Map<IsoDate, OpenDay>();
+    const days = new Map<string, OpenDay>();
 
     for (const op of ops) {
       if (seen.has(op.id)) {
@@ -67,15 +74,18 @@ export function syncOps(userId: string, ops: CountOp[], now = new Date()): Promi
       // device clock can't push a tap into the future.
       const tappedAt = new Date(Math.min(Date.parse(op.at), now.getTime()));
       const date = localTime(user.timezone, tappedAt).date;
-      const start = journey && fromDbDate(journey.startDate);
-      if (!journey || !start || op.journeyId !== journey.id || date < start || date > addDays(start, journey.totalDays - 1)) {
+      const journey = journeys.get(op.journeyId);
+      // Taps from a paused day are accepted: another device may have paused
+      // while this one was offline, and real repetitions are never dropped.
+      if (!journey || (op.slokaId && op.slokaId !== journey.slokaId) || !acceptsDate(journey, date, today)) {
         results.push({ id: op.id, outcome: "rejected", applied: 0 });
         continue;
       }
       seen.add(op.id);
 
-      let day = days.get(date);
-      if (!day) days.set(date, (day = await openDay(tx, journey.id, journey.dailyTarget, date, undoDepth)));
+      const key = `${journey.id}/${date}`;
+      let day = days.get(key);
+      if (!day) days.set(key, (day = await openDay(tx, journey.id, journey.dailyTarget, date, undoDepth)));
 
       const { state, applied, outcome } = applyStep(day.state, op, { target: day.target, allowExtra: journey.allowExtra });
       day.state = state;
@@ -102,21 +112,5 @@ export function syncOps(userId: string, ops: CountOp[], now = new Date()): Promi
       });
     }
     return { results, snapshot: await getSnapshot(userId, now, tx) };
-  });
-}
-
-/** Zeroes today only. Events stay (marked undone) so late retries still dedupe. */
-export function resetToday(userId: string, now = new Date()) {
-  return withUserLock(userId, async (tx, user) => {
-    const journey = await tx.journey.findFirst({ where: { userId, status: "ACTIVE" } });
-    if (!journey) throw new AppError("There is no active journey to reset.", 404);
-    const practice = await tx.dailyPractice.findUnique({
-      where: { journeyId_date: { journeyId: journey.id, date: toDbDate(localTime(user.timezone, now).date) } },
-    });
-    if (practice) {
-      await tx.countEvent.updateMany({ where: { practiceId: practice.id, undoneAt: null }, data: { undoneAt: now } });
-      await tx.dailyPractice.update({ where: { id: practice.id }, data: { count: 0, completedAt: null } });
-    }
-    return getSnapshot(userId, now, tx);
   });
 }

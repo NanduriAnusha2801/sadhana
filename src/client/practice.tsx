@@ -2,36 +2,48 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { localTime } from "@/lib/dates";
-import { buildJourneyView, type JourneyView } from "@/lib/journey";
+import { acceptsDate, buildJourneyView, type JourneyView } from "@/lib/journey";
 import { nextReminder } from "@/lib/reminders";
-import type { CountOp, JourneyData, Preferences, ReminderPreferences, Snapshot, SyncResult } from "@/lib/types";
-import { ApiError, api } from "./api";
+import type { CountOp, Preferences, SecurityState, SlokaData, Snapshot, SyncResult } from "@/lib/types";
+import { ApiError, api, LOCKED_EVENT } from "./api";
 import { Outbox, withPending } from "./outbox";
 
-const CACHE_KEY = "sadhana:snapshot";
-const PAUSE_KEY = "sadhana:paused";
+const CACHE_KEY = "sadhana:snapshot:2";
+const LOCK_KEY = "sadhana:locked";
 const FLUSH_DELAY_MS = 400;
 const BATCH = 200;
 
+/** A sloka with everything derived for showing it now. */
+export interface SlokaView extends SlokaData {
+  view: JourneyView;
+  canUndo: boolean;
+  upNext: { slot: number; tomorrow: boolean } | null;
+}
+
+/** Drops this device's readable copy of the practice. Waiting taps stay. */
+export function forgetCopies() {
+  localStorage.removeItem(CACHE_KEY);
+  navigator.serviceWorker?.controller?.postMessage({ type: "forget" });
+}
+
 interface Practice {
   preferences: Preferences;
-  reminders: ReminderPreferences;
+  security: SecurityState;
   vapidPublicKey: string | null;
   today: string;
   /** Minutes after local midnight, refreshed as time passes. */
   minute: number;
-  journey: JourneyData | null;
-  view: JourneyView | null;
-  canUndo: boolean;
-  upNext: { slot: number; tomorrow: boolean } | null;
+  /** Slokas in practice, oldest first. */
+  slokas: SlokaView[];
   /** Taps the server hasn't confirmed yet. */
   waiting: number;
   online: boolean;
-  paused: boolean;
-  setPaused: (paused: boolean) => void;
-  /** Returns false when nothing was counted. */
-  count: (amount?: number) => boolean;
-  undo: () => boolean;
+  locked: boolean;
+  /** Signs this device out and hides everything. */
+  lock: () => void;
+  /** Counts for exactly this sloka. Returns false when nothing was counted. */
+  count: (slokaId: string, amount?: number) => boolean;
+  undo: (slokaId: string) => boolean;
   /** Runs a server change after all waiting taps are saved. */
   mutate: (path: string, method: string, data?: unknown) => Promise<Snapshot>;
   notice: string | null;
@@ -51,7 +63,7 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
   const [pending, setPending] = useState<CountOp[]>([]);
   const [now, setNow] = useState(() => new Date(initial.serverNow));
   const [online, setOnline] = useState(true);
-  const [paused, setPausedState] = useState(false);
+  const [locked, setLocked] = useState(false);
   const [notice, notify] = useState<string | null>(null);
 
   const outbox = useRef<Outbox | null>(null);
@@ -64,10 +76,12 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
 
   const adopt = useCallback((next: Snapshot, measuredNow: boolean) => {
     if (measuredNow) skew.current = Date.parse(next.serverNow) - Date.now();
+    if (next.security.viaRecovery === null) next.security.viaRecovery = latest.current.security.viaRecovery;
     latest.current = next;
     setSnapshot(next);
     setPending(outbox.current?.list() ?? []);
     setNow(new Date(Date.now() + skew.current));
+    if (localStorage.getItem(LOCK_KEY)) return; // a reply landing after locking
     try {
       localStorage.setItem(CACHE_KEY, JSON.stringify(next));
     } catch {
@@ -85,7 +99,7 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
   /** Sends waiting taps and refreshes. Resolves once none are left. */
   const push = useCallback(async () => {
     const box = outbox.current;
-    if (!box) return;
+    if (!box || localStorage.getItem(LOCK_KEY)) return;
     do {
       const ops = box.list().slice(0, BATCH);
       try {
@@ -95,7 +109,7 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
           const { snapshot: next, results } = await api<SyncResult>("/api/practice/sync", "POST", { ops });
           box.remove(results.map((r) => r.id));
           const lost = results.filter((r) => r.outcome === "rejected").length;
-          if (lost) notify(`${lost} saved ${lost === 1 ? "repetition belongs" : "repetitions belong"} to a journey that has since been reset, so ${lost === 1 ? "it wasn't" : "they weren't"} added.`);
+          if (lost) notify(`${lost} saved ${lost === 1 ? "repetition was" : "repetitions were"} for a journey that has since been restarted, archived or deleted, so ${lost === 1 ? "it wasn't" : "they weren't"} added.`);
           adopt(next, true);
         }
         setOnline(true);
@@ -116,18 +130,19 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
   }, [enqueue, push]);
 
   const record = useCallback(
-    (op: { kind: "ADD"; amount: number } | { kind: "UNDO" }) => {
-      const journey = latest.current.journey;
+    (slokaId: string, op: { kind: "ADD"; amount: number } | { kind: "UNDO" }) => {
+      const sloka = latest.current.slokas.find((s) => s.id === slokaId);
       const box = outbox.current;
-      if (!journey || !box) return false;
+      if (!sloka || !box || localStorage.getItem(LOCK_KEY)) return false;
       const at = correctedNow();
-      const today = localTime(latest.current.preferences.timezone, at).date;
-      const before = withPending(latest.current, box.list(), today);
-      const day = buildJourneyView(before.journey!, today).today;
-      if (!day) return false;
-      if (op.kind === "UNDO" ? !before.canUndo : day.count >= day.target && !journey.allowExtra) return false;
+      const { timezone } = latest.current.preferences;
+      const today = localTime(timezone, at).date;
+      const { journey, canUndo } = withPending(sloka, box.list(), timezone, latest.current.today, today);
+      if (!acceptsDate(journey, today, today)) return false;
+      const day = journey.records.find((r) => r.date === today) ?? { count: 0, target: journey.dailyTarget };
+      if (op.kind === "UNDO" ? !canUndo : day.count >= day.target && !journey.allowExtra) return false;
       try {
-        box.add({ id: crypto.randomUUID(), journeyId: journey.id, at: at.toISOString(), ...op });
+        box.add({ id: crypto.randomUUID(), slokaId, journeyId: journey.id, at: at.toISOString(), ...op });
       } catch {
         notify("This device's storage is full, so that repetition couldn't be saved. Free some space and continue.");
         return false;
@@ -141,10 +156,10 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
     [sync],
   );
 
-  const setPaused = useCallback((value: boolean) => {
-    setPausedState(value);
-    if (value) localStorage.setItem(PAUSE_KEY, "1");
-    else localStorage.removeItem(PAUSE_KEY);
+  const lock = useCallback(() => {
+    localStorage.setItem(LOCK_KEY, "1");
+    forgetCopies();
+    setLocked(true);
   }, []);
 
   const mutate = useCallback(
@@ -160,22 +175,26 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
 
   useEffect(() => {
     outbox.current = new Outbox(localStorage);
+    localStorage.removeItem("sadhana:snapshot"); // written by the single-sloka version
     // Opened offline, the cached page can be older than the last sync.
     let cached: Snapshot | null = null;
     try {
       cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "null");
     } catch {}
     adopt(cached && cached.serverNow > initial.serverNow ? cached : initial, false);
-    setPausedState(localStorage.getItem(PAUSE_KEY) === "1");
+    // The server sent this page, so this device is signed in unless it locked
+    // itself while offline; the lock screen then finishes signing it out.
+    setLocked(localStorage.getItem(LOCK_KEY) !== null);
     sync();
 
     const refresh = () => document.visibilityState === "visible" && sync();
     const offline = () => setOnline(false);
     const otherTab = (e: StorageEvent) => {
       if (e.key?.startsWith("sadhana:op:")) setPending(outbox.current!.list());
-      if (e.key === PAUSE_KEY) setPausedState(e.newValue === "1");
+      if (e.key === LOCK_KEY) setLocked(e.newValue !== null);
     };
     const clock = setInterval(() => setNow(new Date(Date.now() + skew.current)), 15_000);
+    window.addEventListener(LOCKED_EVENT, lock);
     window.addEventListener("online", sync);
     window.addEventListener("offline", offline);
     window.addEventListener("storage", otherTab);
@@ -183,6 +202,7 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
     return () => {
       clearInterval(clock);
       clearTimeout(timer.current);
+      window.removeEventListener(LOCKED_EVENT, lock);
       window.removeEventListener("online", sync);
       window.removeEventListener("offline", offline);
       window.removeEventListener("storage", otherTab);
@@ -199,29 +219,32 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
     if (outbox.current && local.date !== latest.current.today) sync();
   }, [local.date, sync]);
 
-  const derived = useMemo(() => {
-    const merged = withPending(snapshot, pending, local.date);
-    return { ...merged, view: merged.journey && buildJourneyView(merged.journey, local.date) };
-  }, [snapshot, pending, local.date]);
-
-  const { view } = derived;
-  const todayOpen = Boolean(view?.today && view.today.status === "active");
-  const upNext = nextReminder({
-    settings: snapshot.reminders,
-    minute: local.minute,
-    todayOpen,
-    tomorrowInJourney: Boolean(view && view.phase !== "upcoming" && local.date < view.endDate),
-  });
+  const slokas = useMemo(
+    () =>
+      snapshot.slokas.map((sloka): SlokaView => {
+        const merged = withPending(sloka, pending, snapshot.preferences.timezone, snapshot.today, local.date);
+        const view = buildJourneyView(merged.journey, local.date);
+        const upNext = nextReminder({
+          settings: sloka.reminders,
+          minute: local.minute,
+          todayOpen: !view.paused && view.today?.status === "active",
+          tomorrowInJourney: !view.paused && view.phase !== "upcoming" && local.date < view.endDate,
+        });
+        return { ...merged, view, upNext };
+      }),
+    [snapshot, pending, local.date, local.minute],
+  );
 
   // While open, nudge the server when a reminder time arrives, in case the
   // scheduler is late. The server decides, and never sends a slot twice.
-  const slot = upNext && !upNext.tomorrow ? upNext.slot : null;
+  const slots = slokas.flatMap((s) => (s.upNext && !s.upNext.tomorrow ? [s.upNext.slot] : []));
+  const slot = slots.length ? Math.min(...slots) : null;
   const lastSlot = useRef(slot);
   useEffect(() => {
-    const passed = lastSlot.current !== null && lastSlot.current <= local.minute && todayOpen;
+    const passed = lastSlot.current !== null && lastSlot.current <= local.minute;
     lastSlot.current = slot;
     if (passed) api("/api/reminders/check", "POST").catch(() => {});
-  }, [slot, local.minute, todayOpen]);
+  }, [slot, local.minute]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = snapshot.preferences.theme;
@@ -232,20 +255,17 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
 
   const value: Practice = {
     preferences: snapshot.preferences,
-    reminders: snapshot.reminders,
+    security: snapshot.security,
     vapidPublicKey: snapshot.vapidPublicKey,
     today: local.date,
     minute: local.minute,
-    journey: derived.journey,
-    view,
-    canUndo: derived.canUndo,
-    upNext,
+    slokas,
     waiting: pending.length,
     online,
-    paused,
-    setPaused,
-    count: (amount = 1) => !paused && record({ kind: "ADD", amount }),
-    undo: () => record({ kind: "UNDO" }),
+    locked,
+    lock,
+    count: (slokaId, amount = 1) => record(slokaId, { kind: "ADD", amount }),
+    undo: (slokaId) => record(slokaId, { kind: "UNDO" }),
     mutate,
     notice,
     notify,

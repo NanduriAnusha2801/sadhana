@@ -2,20 +2,26 @@
 const VERSION = new URL(self.location.href).searchParams.get("v") || "dev";
 const CACHE = `sadhana-${VERSION}`;
 const CACHING = VERSION !== "dev";
-const PAGES = ["/", "/practice", "/journey", "/reminders", "/settings"];
+const BASE_PAGES = ["/", "/practice", "/journey", "/reminders", "/settings", "/slokas/new"];
+/** Pages of single slokas are kept too, each only under its own address. */
+const keeps = (path) => BASE_PAGES.includes(path) || /^\/(practice|slokas)\/[^/]+(\/edit)?$/.test(path);
+/** Raised on locking, so a download in progress can't bring pages back. */
+let epoch = 0;
 const ASSETS = ["/beads/rudraksha.webp", "/beads/bead.webp", "/icons/icon-192.png", "/manifest.webmanifest"];
 const isAsset = (path) => path.startsWith("/_next/static/") || path.startsWith("/beads/") || path.startsWith("/icons/") || path === "/manifest.webmanifest";
 const usable = (r) => r.ok && !r.redirected && r.type === "basic";
 
 /** Stores each page along with the scripts, styles and fonts it names. */
-async function warm() {
+async function warm(pages) {
+  const started = epoch;
   const cache = await caches.open(CACHE);
   const assets = new Set(ASSETS);
   await Promise.all(
-    PAGES.map(async (page) => {
+    pages.map(async (page) => {
       const response = await fetch(page, { cache: "no-store" });
       if (!usable(response)) return;
       const html = await response.clone().text();
+      if (started !== epoch) return;
       await cache.put(page, response);
       for (const [path] of html.matchAll(/\/_next\/static\/[^"'\\\s)<>]+/g)) assets.add(path);
     }),
@@ -52,12 +58,30 @@ self.addEventListener("activate", (event) => {
 /* The app asks for this on launch. Kept out of "activate", which would make
    push registration wait for every page to download. */
 self.addEventListener("message", (event) => {
-  if (event.data !== "save-offline" || !CACHING) return;
+  const { type, pages = [] } = event.data || {};
+  if (type === "forget") {
+    epoch++;
+    event.waitUntil(
+      (async () => {
+        const cache = await caches.open(CACHE);
+        for (const saved of await cache.keys()) if (keeps(new URL(saved.url).pathname)) await cache.delete(saved);
+      })(),
+    );
+    return;
+  }
+  if (type !== "save-offline" || !CACHING) return;
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE);
-      const saved = await Promise.all(PAGES.map((page) => cache.match(page)));
-      if (saved.some((page) => !page)) await warm();
+      const wanted = [...BASE_PAGES, ...pages];
+      // Slokas since deleted or archived.
+      for (const saved of await cache.keys()) {
+        const path = new URL(saved.url).pathname;
+        if (keeps(path) && !wanted.includes(path.replace(/\/edit$/, ""))) await cache.delete(saved);
+      }
+      const missing = [];
+      for (const page of wanted) if (!(await cache.match(page))) missing.push(page);
+      if (missing.length) await warm(missing);
     })().catch(() => {}),
   );
 });
@@ -83,14 +107,15 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         const cache = await caches.open(CACHE);
         try {
+          const started = epoch;
           const response = await fetch(request);
-          if (PAGES.includes(url.pathname) && usable(response)) event.waitUntil(cache.put(url.pathname, response.clone()));
+          if (keeps(url.pathname) && usable(response) && started === epoch) event.waitUntil(cache.put(url.pathname, response.clone()));
           return response;
         } catch {
           return (
             (await cache.match(url.pathname)) ||
-            (await cache.match("/practice")) ||
-            new Response("<!doctype html><meta name=viewport content='width=device-width'><p style='font:18px system-ui;padding:2rem'>You're offline, and this device hasn't saved Sadhana yet. Open it once while connected.", {
+            (url.pathname !== "/" && (await cache.match("/")) && Response.redirect("/", 302)) ||
+            new Response("<!doctype html><meta name=viewport content='width=device-width'><p style='font:18px system-ui;padding:2rem'>You're offline. Sadhana is locked or not yet saved on this device, so connect once to open it. Any taps you made are safe.", {
               status: 503,
               headers: { "Content-Type": "text/html; charset=utf-8" },
             })

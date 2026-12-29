@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Outbox, withPending } from "@/client/outbox";
-import { PREFERENCE_DEFAULTS, REMINDER_DEFAULTS } from "@/lib/defaults";
-import type { CountOp, Snapshot } from "@/lib/types";
+import { REMINDER_DEFAULTS } from "@/lib/defaults";
+import type { CountOp, SlokaData } from "@/lib/types";
 
 class MemoryStorage {
   map = new Map<string, string>();
@@ -16,20 +16,14 @@ class MemoryStorage {
 const D1 = "2026-01-01";
 const tap = (at = "2026-01-01T06:00:00Z", amount = 1): CountOp => ({ id: randomUUID(), journeyId: "j", at, kind: "ADD", amount });
 const undo = (): CountOp => ({ id: randomUUID(), journeyId: "j", at: "2026-01-01T06:00:00Z", kind: "UNDO" });
-const snapshot = (count: number, recentEvents: Snapshot["recentEvents"] = []): Snapshot => ({
-  serverNow: "2026-01-01T06:00:00Z",
-  today: D1,
-  preferences: PREFERENCE_DEFAULTS,
+const sloka = (count: number, recentEvents: SlokaData["recentEvents"] = [], id = "j"): SlokaData => ({
+  id: `sloka-${id}`, name: "x", text: "", script: "SANSKRIT", description: "", icon: "om",
   reminders: REMINDER_DEFAULTS,
-  vapidPublicKey: null,
   recentEvents,
-  journey: {
-    id: "j", slokaName: "x", slokaText: "", slokaScript: "SANSKRIT", totalDays: 45, dailyTarget: 100,
-    allowExtra: false, startDate: D1, archivedOn: null, records: [{ date: D1, count, target: 100 }],
-  },
+  journey: { id, totalDays: 45, dailyTarget: 100, allowExtra: false, startDate: D1, archivedOn: null, pauses: [], records: [{ date: D1, count, target: 100 }] },
 });
-const shown = (s: Snapshot, ops: CountOp[], today = D1) =>
-  withPending(s, ops, today).journey!.records.find((r) => r.date === today)?.count ?? 0;
+const merge = (s: SlokaData, ops: CountOp[], today = D1) => withPending(s, ops, "Asia/Kolkata", D1, today);
+const shown = (s: SlokaData, ops: CountOp[], today = D1) => merge(s, ops, today).journey.records.find((r) => r.date === today)?.count ?? 0;
 
 let store: MemoryStorage;
 beforeEach(() => void (store = new MemoryStorage()));
@@ -53,19 +47,25 @@ describe("offline outbox", () => {
 
 describe("optimistic count", () => {
   it("shows waiting taps, stops at the target and undoes locally", () => {
-    expect(shown(snapshot(10), [tap(), tap()])).toBe(12);
-    expect(shown(snapshot(99), [tap(), tap()])).toBe(100);
-    expect(shown(snapshot(10), [tap(), undo()])).toBe(10);
-    expect(shown(snapshot(27, [{ id: "a", applied: 27, undoable: true }]), [undo()])).toBe(0);
+    expect(shown(sloka(10), [tap(), tap()])).toBe(12);
+    expect(shown(sloka(99), [tap(), tap()])).toBe(100);
+    expect(shown(sloka(10), [tap(), undo()])).toBe(10);
+    expect(shown(sloka(27, [{ id: "a", applied: 27, undoable: true }]), [undo()])).toBe(0);
   });
   it("does not double count a tap whose confirmation was lost", () => {
     const t = tap();
-    expect(shown(snapshot(11, [{ id: t.id, applied: 1, undoable: true }]), [t])).toBe(11);
+    expect(shown(sloka(11, [{ id: t.id, applied: 1, undoable: true }]), [t])).toBe(11);
   });
   it("keeps offline taps on their own side of midnight", () => {
     const ops = [tap("2026-01-01T18:29:00Z"), tap("2026-01-01T18:31:00Z")];
-    const merged = withPending(snapshot(5), ops, "2026-01-02");
-    expect(merged.journey!.records.map((r) => [r.date, r.count])).toEqual([[D1, 6], ["2026-01-02", 1]]);
+    const merged = merge(sloka(5), ops, "2026-01-02");
+    expect(merged.journey.records.map((r) => [r.date, r.count])).toEqual([[D1, 6], ["2026-01-02", 1]]);
     expect(merged.canUndo).toBe(true);
+  });
+  it("gives each sloka only its own waiting taps", () => {
+    const other = { ...tap(), journeyId: "k" };
+    const ops = [tap(), other, tap(), { ...undo(), journeyId: "k" }, { ...tap(), journeyId: "k" }];
+    expect(shown(sloka(10), ops)).toBe(12);
+    expect(shown(sloka(50, [], "k"), ops)).toBe(51);
   });
 });

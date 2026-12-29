@@ -4,7 +4,7 @@ import { addDays, daysBetween, localTime } from "@/lib/dates";
 import { REMINDER_DEFAULTS } from "@/lib/defaults";
 import { buildJourneyView, percent } from "@/lib/journey";
 import { nextReminder, reminderEligibility, reminderSlots } from "@/lib/reminders";
-import { journeyInput, reminderInput } from "@/lib/schemas";
+import { planInput, reminderInput } from "@/lib/schemas";
 import type { JourneyData } from "@/lib/types";
 
 const h = (hours: number, minutes = 0) => hours * 60 + minutes;
@@ -42,9 +42,7 @@ describe("dates", () => {
 
 const journey = (counts: (number | null)[], over: Partial<JourneyData> = {}): JourneyData => ({
   id: "j",
-  slokaName: "x",
-  slokaText: "",
-  slokaScript: "SANSKRIT",
+  pauses: [],
   totalDays: 45,
   dailyTarget: 100,
   allowExtra: false,
@@ -104,10 +102,10 @@ describe("reminders", () => {
 
 describe("validation", () => {
   it("rejects impossible settings", () => {
-    const j = { slokaName: "Om", slokaText: "", slokaScript: "SANSKRIT", totalDays: 45, dailyTarget: 1000, startDate: "2026-01-01", allowExtra: false };
-    expect(journeyInput.safeParse(j).success).toBe(true);
-    for (const bad of [{ totalDays: 0 }, { dailyTarget: 1.5 }, { dailyTarget: -1 }, { startDate: "2026-02-30" }, { slokaName: " " }])
-      expect(journeyInput.safeParse({ ...j, ...bad }).success).toBe(false);
+    const j = { totalDays: 45, dailyTarget: 1000, startDate: "2026-01-01", allowExtra: false };
+    expect(planInput.safeParse(j).success).toBe(true);
+    for (const bad of [{ totalDays: 0 }, { dailyTarget: 1.5 }, { dailyTarget: -1 }, { startDate: "2026-02-30" }])
+      expect(planInput.safeParse({ ...j, ...bad }).success).toBe(false);
     expect(reminderInput.safeParse({ ...REMINDER_DEFAULTS, endMinute: h(6) }).success).toBe(false);
     expect(reminderInput.safeParse({ ...REMINDER_DEFAULTS, mode: "CUSTOM", customTimes: [] }).success).toBe(false);
   });

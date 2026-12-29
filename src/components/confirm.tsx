@@ -7,6 +7,7 @@ export function Confirm({
   title,
   children,
   action,
+  tone = "danger",
   busy,
   error,
   onConfirm,
@@ -16,6 +17,7 @@ export function Confirm({
   title: string;
   children: ReactNode;
   action: string;
+  tone?: "danger" | "main";
   busy?: boolean;
   error?: string | null;
   onConfirm: () => void;
@@ -47,7 +49,7 @@ export function Confirm({
         <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
           Cancel
         </button>
-        <button type="button" className="btn btn-danger-solid" disabled={busy} onClick={onConfirm}>
+        <button type="button" className={`btn ${tone === "danger" ? "btn-danger-solid" : "btn-main"}`} disabled={busy} onClick={onConfirm}>
           {action}
         </button>
       </div>

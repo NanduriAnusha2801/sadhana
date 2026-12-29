@@ -1,6 +1,6 @@
 import { applyStep, type CountState } from "@/lib/counting";
 import { localTime } from "@/lib/dates";
-import type { CountOp, Snapshot } from "@/lib/types";
+import type { CountOp, SlokaData } from "@/lib/types";
 
 const PREFIX = "sadhana:op:";
 
@@ -43,15 +43,16 @@ export class Outbox {
   }
 }
 
-/**
- * The server's snapshot with waiting taps applied on top. Taps the snapshot
- * already includes (sent, but the reply was lost) are not counted twice.
- */
-export function withPending(snapshot: Snapshot, pending: CountOp[], today: string): Snapshot & { canUndo: boolean } {
-  const { journey } = snapshot;
-  if (!journey) return { ...snapshot, today, canUndo: false };
+export type PendingSloka = SlokaData & { canUndo: boolean };
 
-  const known = new Set(snapshot.recentEvents.map((e) => e.id));
+/**
+ * One sloka as the server last described it, with its own waiting taps on
+ * top. Taps the server already included (sent, but the reply was lost) are
+ * not counted twice, and taps for other journeys are ignored.
+ */
+export function withPending(sloka: SlokaData, pending: CountOp[], timezone: string, snapshotDay: string, today: string): PendingSloka {
+  const { journey } = sloka;
+  const known = new Set(sloka.recentEvents.map((e) => e.id));
   const states = new Map<string, CountState & { target: number }>();
   const open = (date: string) => {
     let s = states.get(date);
@@ -60,7 +61,7 @@ export function withPending(snapshot: Snapshot, pending: CountOp[], today: strin
       s = {
         count: record?.count ?? 0,
         target: record?.target ?? journey.dailyTarget,
-        undoStack: date === snapshot.today ? snapshot.recentEvents.filter((e) => e.undoable).map((e) => e.applied) : [],
+        undoStack: date === snapshotDay ? sloka.recentEvents.filter((e) => e.undoable).map((e) => e.applied) : [],
       };
       states.set(date, s);
     }
@@ -69,12 +70,12 @@ export function withPending(snapshot: Snapshot, pending: CountOp[], today: strin
 
   for (const op of pending) {
     if (op.journeyId !== journey.id || known.has(op.id)) continue;
-    const date = localTime(snapshot.preferences.timezone, new Date(op.at)).date;
+    const date = localTime(timezone, new Date(op.at)).date;
     const day = open(date);
     states.set(date, { ...applyStep(day, op, { target: day.target, allowExtra: journey.allowExtra }).state, target: day.target });
   }
   const canUndo = open(today).undoStack.length > 0;
   const records = journey.records.filter((r) => !states.has(r.date));
   for (const [date, s] of states) if (s.count > 0 || journey.records.some((r) => r.date === date)) records.push({ date, count: s.count, target: s.target });
-  return { ...snapshot, today, journey: { ...journey, records }, canUndo };
+  return { ...sloka, journey: { ...journey, records }, canUndo };
 }

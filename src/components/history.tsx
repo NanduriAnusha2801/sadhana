@@ -1,16 +1,19 @@
 "use client";
 
-import { Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/client/api";
-import { usePractice } from "@/client/practice";
+import { usePractice, type SlokaView } from "@/client/practice";
 import { addDays, formatDate, toDbDate } from "@/lib/dates";
 import { num, plural } from "@/lib/format";
 import { buildJourneyView, percent, type JourneyDay, type JourneyView } from "@/lib/journey";
-import type { JourneyData } from "@/lib/types";
-import { Begin } from "./begin";
+import type { JourneyData, SlokaHistory } from "@/lib/types";
 import { Confirm } from "./confirm";
 import { Garland, STATUS_LABEL } from "./garland";
+import { SlokaControls } from "./sloka-controls";
+import { SlokaIcon } from "./sloka-icon";
 
 function Stats({ view, totalDays }: { view: JourneyView; totalDays: number }) {
   const items = [
@@ -113,19 +116,36 @@ function DayTable({ days }: { days: JourneyDay[] }) {
   );
 }
 
-export function History({ archived: initial }: { archived: JourneyData[] }) {
-  const { journey, view, today } = usePractice();
-  const [archived, setArchived] = useState(initial);
+const full = { day: "numeric", month: "short", year: "numeric" } as const;
+const range = (j: JourneyData, v: JourneyView) => `${formatDate(j.startDate, full)} to ${formatDate(j.archivedOn && j.archivedOn < v.endDate ? j.archivedOn : v.endDate, full)}`;
+
+/** Where a sloka stands, in a few words. */
+function standing(sloka: SlokaView | undefined) {
+  if (!sloka) return "Archived";
+  const { view, journey } = sloka;
+  if (view.paused) return `Paused after day ${view.dayNumber}`;
+  if (view.phase === "upcoming") return `Starts ${formatDate(journey.startDate)}`;
+  if (view.phase === "finished") return "Completed";
+  return `Day ${view.dayNumber} of ${journey.totalDays}`;
+}
+
+function EarlierJourneys({ journeys, name }: { journeys: JourneyData[]; name: string }) {
+  const { today } = usePractice();
+  const router = useRouter();
   const [deleting, setDeleting] = useState<JourneyData | null>(null);
+  const [gone, setGone] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const shown = journeys.filter((j) => !gone.includes(j.id));
 
   async function remove() {
     setBusy(true);
     setError(null);
     try {
-      setArchived((await api<{ archived: JourneyData[] }>(`/api/history/${deleting!.id}`, "DELETE")).archived);
+      await api(`/api/history/${deleting!.id}`, "DELETE");
+      setGone([...gone, deleting!.id]);
       setDeleting(null);
+      router.refresh();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -133,66 +153,140 @@ export function History({ archived: initial }: { archived: JourneyData[] }) {
     }
   }
 
-  if (!journey || !view) return <Begin />;
-  const range = (j: JourneyData, v: JourneyView) => `${formatDate(j.startDate, { day: "numeric", month: "short", year: "numeric" })} to ${formatDate(j.archivedOn && j.archivedOn < v.endDate ? j.archivedOn : v.endDate, { day: "numeric", month: "short", year: "numeric" })}`;
+  return (
+    <section>
+      <h2 className="mb-3 text-3xl">Earlier journeys</h2>
+      {!shown.length && <p className="text-soft">When you restart this sloka, the journey you leave is kept here with its full history.</p>}
+      <div className="divide-y divide-line border-line [&:has(details)]:border-y">
+        {shown.map((j) => {
+          const v = buildJourneyView(j, today);
+          return (
+            <details key={j.id}>
+              <summary className="flex min-h-16 items-center justify-between gap-4 py-3">
+                <span>{range(j, v)}</span>
+                <span className="text-right">
+                  <span className="block">{num(v.totalRepetitions)}</span>
+                  <span className="text-soft">
+                    {v.completedDays} of {plural(j.totalDays, "day")}
+                  </span>
+                </span>
+              </summary>
+              <div className="space-y-8 pt-4 pb-8">
+                <Stats view={v} totalDays={j.totalDays} />
+                <Garland days={v.days} />
+                <button
+                  className="btn btn-danger"
+                  onClick={() => {
+                    setError(null);
+                    setDeleting(j);
+                  }}
+                >
+                  <Trash2 size={18} aria-hidden /> Delete this journey
+                </button>
+              </div>
+            </details>
+          );
+        })}
+      </div>
+      <Confirm open={!!deleting} title="Delete this journey for good?" action="Delete journey" busy={busy} error={error} onConfirm={remove} onClose={() => setDeleting(null)}>
+        <p>Every count recorded in this earlier journey of “{name}” will be erased. This can&apos;t be undone.</p>
+      </Confirm>
+    </section>
+  );
+}
 
+/** Everything about one sloka: progress, calendar, history and controls. */
+export function SlokaPage({ history }: { history: SlokaHistory }) {
+  const sloka = usePractice().slokas.find((s) => s.id === history.id);
+  const details = sloka ?? history;
+  const last = history.earlier[0];
   return (
     <div className="space-y-12">
-      <header>
-        <h1 className="text-4xl sm:text-5xl">{journey.slokaName}</h1>
-        <p className="mt-1 text-lg text-soft">{range(journey, view)}</p>
-      </header>
-      <Stats view={view} totalDays={journey.totalDays} />
-      <section>
-        <h2 className="mb-4 text-3xl">Calendar</h2>
-        <Heatmap days={view.days} />
-        <p className="mt-3 text-sm text-soft">Colour deepens as a day nears its target. Dashed days were missed.</p>
-      </section>
-      <section>
-        <h2 className="mb-3 text-3xl">Day by day</h2>
-        {view.phase === "upcoming" ? <p className="text-soft">Your first day will appear here once the journey begins.</p> : <DayTable days={view.days} />}
-      </section>
-      <section>
-        <h2 className="mb-3 text-3xl">Earlier journeys</h2>
-        {!archived.length && <p className="text-soft">When you start a new journey, this one is kept here with its full history.</p>}
-        <div className="divide-y divide-line border-line [&:has(details)]:border-y">
-          {archived.map((j) => {
-            const v = buildJourneyView(j, today);
-            return (
-              <details key={j.id} className="group">
-                <summary className="flex min-h-16 items-center justify-between gap-4 py-3">
-                  <span>
-                    <span className="block font-display text-xl">{j.slokaName}</span>
-                    <span className="text-soft">{range(j, v)}</span>
-                  </span>
-                  <span className="text-right">
-                    <span className="block">{num(v.totalRepetitions)}</span>
-                    <span className="text-soft">
-                      {v.completedDays} of {plural(j.totalDays, "day")}
-                    </span>
-                  </span>
-                </summary>
-                <div className="space-y-8 pt-4 pb-8">
-                  <Stats view={v} totalDays={j.totalDays} />
-                  <Garland days={v.days} />
-                  <button
-                    className="btn btn-danger"
-                    onClick={() => {
-                      setError(null);
-                      setDeleting(j);
-                    }}
-                  >
-                    <Trash2 size={18} aria-hidden /> Delete this journey
-                  </button>
-                </div>
-              </details>
-            );
-          })}
+      <header className="flex items-start gap-4">
+        <span className="mt-1.5 grid w-11 shrink-0 place-items-center text-kumkum">
+          <SlokaIcon name={details.icon} size={36} />
+        </span>
+        <div className="min-w-0">
+          <h1 className="text-4xl break-words sm:text-5xl">{details.name}</h1>
+          <p className="mt-1 text-lg text-soft">
+            {standing(sloka)}
+            {sloka && `, ${range(sloka.journey, sloka.view)}`}
+          </p>
+          {details.description && <p className="mt-3 max-w-prose text-lg">{details.description}</p>}
         </div>
-      </section>
-      <Confirm open={!!deleting} title="Delete this journey for good?" action="Delete journey" busy={busy} error={error} onConfirm={remove} onClose={() => setDeleting(null)}>
-        <p>Every count recorded in “{deleting?.slokaName}” will be erased. This can&apos;t be undone.</p>
-      </Confirm>
+      </header>
+      {sloka && (
+        <>
+          <div className="flex flex-wrap gap-3">
+            {sloka.view.today && !sloka.view.paused && (
+              <Link href={`/practice/${sloka.id}`} className="btn btn-main">
+                {sloka.view.today.status === "completed" ? "Open the mala" : "Continue chanting"}
+              </Link>
+            )}
+            <Link href={`/slokas/${sloka.id}/edit`} className="btn btn-quiet">
+              Edit sloka
+            </Link>
+          </div>
+          <Stats view={sloka.view} totalDays={sloka.journey.totalDays} />
+          <section>
+            <h2 className="mb-4 text-3xl">Calendar</h2>
+            <Heatmap days={sloka.view.days} />
+            <p className="mt-3 text-sm text-soft">Colour deepens as a day nears its target. Dashed days were missed{sloka.journey.pauses.length ? ", and gaps are days you paused" : ""}.</p>
+          </section>
+          <section>
+            <h2 className="mb-3 text-3xl">Day by day</h2>
+            {sloka.view.phase === "upcoming" ? <p className="text-soft">Your first day will appear here once the journey begins.</p> : <DayTable days={sloka.view.days} />}
+          </section>
+        </>
+      )}
+      <EarlierJourneys journeys={history.earlier} name={details.name} />
+      <SlokaControls id={history.id} name={details.name} sloka={sloka} from={sloka?.journey ?? last ?? null} />
+    </div>
+  );
+}
+
+/** Every sloka, archived ones included. */
+export function JourneyList({ history }: { history: SlokaHistory[] }) {
+  const { slokas, today } = usePractice();
+  const active = slokas.map((s) => ({ sloka: s, earlier: history.find((h) => h.id === s.id)?.earlier ?? [] }));
+  const archived = history.filter((h) => h.archived && !slokas.some((s) => s.id === h.id));
+  const total = (js: JourneyData[]) => js.reduce((sum, j) => sum + buildJourneyView(j, today).totalRepetitions, 0);
+  const row = (d: { id: string; name: string; icon: string }, note: string, repetitions: number) => (
+    <li key={d.id}>
+      <Link href={`/slokas/${d.id}`} className="flex min-h-18 items-center gap-4 rounded-lg py-3">
+        <span className="grid w-9 shrink-0 place-items-center text-kumkum">
+          <SlokaIcon name={d.icon} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-display text-xl break-words">{d.name}</span>
+          <span className="text-soft">{note}</span>
+        </span>
+        <span className="shrink-0 text-right">
+          <span className="block font-display text-xl tabular-nums">{num(repetitions)}</span>
+          <span className="text-sm text-soft">repetitions</span>
+        </span>
+      </Link>
+    </li>
+  );
+  return (
+    <div className="space-y-12">
+      <header className="flex flex-wrap items-end justify-between gap-5">
+        <h1 className="text-4xl sm:text-5xl">Your journeys</h1>
+        <Link href="/slokas/new" className="btn btn-quiet">
+          <Plus size={19} aria-hidden /> Add new sloka
+        </Link>
+      </header>
+      {active.length > 0 ? (
+        <ul className="divide-y divide-line border-y border-line">{active.map(({ sloka: s, earlier }) => row(s, `${standing(s)}, ${plural(s.view.completedDays, "day")} completed`, s.view.totalRepetitions + total(earlier)))}</ul>
+      ) : (
+        <p className="text-lg text-soft">No sloka is in practice. Add one to begin.</p>
+      )}
+      {archived.length > 0 && (
+        <section>
+          <h2 className="mb-3 text-3xl">Archived</h2>
+          <ul className="divide-y divide-line border-y border-line">{archived.map((h) => row(h, plural(h.earlier.length, "journey"), total(h.earlier)))}</ul>
+        </section>
+      )}
     </div>
   );
 }

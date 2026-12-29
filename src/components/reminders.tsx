@@ -1,31 +1,74 @@
 "use client";
 
-import { Bell, Plus, X } from "lucide-react";
+import { Bell } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "@/client/api";
-import { usePractice } from "@/client/practice";
+import { usePractice, type SlokaView } from "@/client/practice";
 import { currentSubscription, disablePush, enablePush, pushSupport, type PushSupport } from "@/client/push";
-import { formatMinute, inputToMinute, minuteToInput } from "@/lib/dates";
-import { reminderSlots } from "@/lib/reminders";
 import { reminderInput } from "@/lib/schemas";
-import type { ReminderPreferences } from "@/lib/types";
-import { Field, Section, Toggle } from "./form";
+import { reminderText } from "./dashboard";
+import { Section } from "./form";
+import { ReminderFields } from "./reminder-fields";
+import { SlokaIcon } from "./sloka-icon";
 
-const INTERVALS = Array.from({ length: 24 }, (_, i) => (i + 1) * 30);
-const intervalLabel = (m: number) => {
-  const h = Math.floor(m / 60);
-  const hours = h ? `${h} ${h === 1 ? "hour" : "hours"}` : "";
-  return `Every ${[hours, m % 60 ? "30 minutes" : ""].filter(Boolean).join(" ")}`;
-};
+function SlokaReminders({ sloka }: { sloka: SlokaView }) {
+  const { mutate } = usePractice();
+  const [draft, setDraft] = useState(sloka.reminders);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  async function save() {
+    const parsed = reminderInput.safeParse(draft);
+    if (!parsed.success) return setError(parsed.error.issues[0].message);
+    setBusy(true);
+    setError(null);
+    try {
+      await mutate(`/api/slokas/${sloka.id}`, "PATCH", { reminders: parsed.data });
+      setSaved(true);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  }
+
+  return (
+    <details data-testid="sloka-reminders">
+      <summary className="flex min-h-18 items-center gap-4 py-3">
+        <span className="grid w-9 shrink-0 place-items-center text-kumkum">
+          <SlokaIcon name={sloka.icon} />
+        </span>
+        <span className="min-w-0 flex-1 font-display text-xl break-words">{sloka.name}</span>
+        <span className="shrink-0 text-soft">{reminderText(sloka)}</span>
+      </summary>
+      <div className="pt-2 pb-7 sm:pl-13">
+        <ReminderFields
+          value={draft}
+          error={error}
+          onChange={(next) => {
+            setSaved(false);
+            setDraft(next);
+          }}
+        />
+        <div className="mt-5 flex items-center gap-4">
+          <button className="btn btn-main" disabled={busy} aria-label={`Save reminders for ${sloka.name}`} onClick={save}>
+            Save
+          </button>
+          <p role="status" className="text-soft">
+            {saved && "Saved."}
+          </p>
+        </div>
+      </div>
+    </details>
+  );
+}
 
 export function RemindersView() {
-  const { reminders, vapidPublicKey, mutate, upNext, view } = usePractice();
-  const [form, setForm] = useState<ReminderPreferences>(reminders);
+  const { slokas, vapidPublicKey, mutate } = usePractice();
   const [support, setSupport] = useState<PushSupport | null>(null);
   const [subscribed, setSubscribed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
-  const [time, setTime] = useState("");
 
   useEffect(() => {
     let live = true;
@@ -56,24 +99,13 @@ export function RemindersView() {
     }
   }
 
-  const save = (next: ReminderPreferences) => {
-    setForm(next);
-    const parsed = reminderInput.safeParse(next);
-    if (!parsed.success) return setMessage({ text: parsed.error.issues[0].message, bad: true });
-    void run(async () => {
-      await mutate("/api/reminders", "PUT", parsed.data);
-      return "Saved.";
-    });
-  };
-
   const turnOn = () =>
     run(async () => {
       await enablePush(vapidPublicKey!);
       localStorage.removeItem("sadhana:push-off");
       setSubscribed(true);
-      const next = { ...form, enabled: true };
-      setForm(next);
-      await mutate("/api/reminders", "PUT", next);
+      // Turning on with every schedule off would do nothing, so switch them on.
+      if (!slokas.some((s) => s.reminders.enabled)) for (const s of slokas) await mutate(`/api/slokas/${s.id}`, "PATCH", { reminders: { ...s.reminders, enabled: true } });
       return "Reminders are on for this device.";
     });
   const turnOff = () =>
@@ -84,20 +116,11 @@ export function RemindersView() {
       return "This device won't receive reminders.";
     });
 
-  const slots = reminderSlots(form);
-  const done = view?.today?.status === "completed";
-
   return (
     <div>
       <h1 className="text-4xl sm:text-5xl">Reminders</h1>
       <p className="mt-2 mb-10 max-w-prose text-lg text-soft">
-        {!reminders.enabled || !subscribed
-          ? "Gentle nudges through the day, until the day's target is reached."
-          : done
-            ? "Today is complete, so reminders rest until tomorrow."
-            : upNext
-              ? `Next one ${upNext.tomorrow ? "tomorrow " : ""}at ${formatMinute(upNext.slot)}.`
-              : "No more reminders in this journey."}
+        Each sloka reminds you on its own schedule, until that day&apos;s target is reached. A completed one never quiets the others.
       </p>
 
       <Section title="This device">
@@ -123,7 +146,7 @@ export function RemindersView() {
           </div>
         ) : (
           <div className="space-y-4">
-            <p className="text-soft">Your browser will ask for permission. It&apos;s used only for these reminders, which arrive even when Sadhana is closed. Tapping one opens your mala.</p>
+            <p className="text-soft">Your browser will ask for permission. It&apos;s used only for these reminders, which arrive even when Sadhana is closed. Tapping one opens that sloka&apos;s mala.</p>
             <button className="btn btn-main" disabled={busy || support === null} onClick={turnOn}>
               <Bell size={19} aria-hidden /> Turn on reminders
             </button>
@@ -134,84 +157,18 @@ export function RemindersView() {
         </p>
       </Section>
 
-      <Section title="Schedule">
-        <Toggle label="Send reminders" hint="Applies to all your devices." checked={form.enabled} onChange={(enabled) => save({ ...form, enabled })} />
-        <Field label="Timing">
-          {(p) => (
-            <select {...p} className="field max-w-md" value={form.mode} onChange={(e) => save({ ...form, mode: e.target.value as ReminderPreferences["mode"] })}>
-              <option value="INTERVAL">At a regular interval</option>
-              <option value="CUSTOM">At times I choose</option>
-            </select>
-          )}
-        </Field>
-        {form.mode === "INTERVAL" ? (
-          <div className="grid max-w-xl gap-5 sm:grid-cols-3">
-            <Field label="Interval">
-              {(p) => (
-                <select {...p} className="field" value={form.intervalMinutes} onChange={(e) => save({ ...form, intervalMinutes: Number(e.target.value) })}>
-                  {INTERVALS.map((m) => (
-                    <option key={m} value={m}>
-                      {intervalLabel(m)}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </Field>
-            {(["startMinute", "endMinute"] as const).map((key) => (
-              <Field key={key} label={key === "startMinute" ? "From" : "Until"}>
-                {(p) => (
-                  <input
-                    {...p}
-                    type="time"
-                    className="field"
-                    value={minuteToInput(form[key])}
-                    onChange={(e) => {
-                      const minute = inputToMinute(e.target.value);
-                      if (minute !== null) setForm({ ...form, [key]: minute });
-                    }}
-                    onBlur={() => form[key] !== reminders[key] && save(form)}
-                  />
-                )}
-              </Field>
+      <Section title="Schedules">
+        {slokas.length ? (
+          <div className="divide-y divide-line border-y border-line">
+            {slokas.map((s) => (
+              // A new key when the saved schedule changes elsewhere on the page.
+              <SlokaReminders key={`${s.id}-${s.reminders.enabled}`} sloka={s} />
             ))}
           </div>
         ) : (
-          <form
-            className="flex items-end gap-2.5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const minute = inputToMinute(time);
-              if (minute === null) return;
-              save({ ...form, customTimes: [...new Set([...form.customTimes, minute])].sort((a, b) => a - b) });
-              setTime("");
-            }}
-          >
-            <Field label="Add a time">{(p) => <input {...p} type="time" className="field w-40" value={time} onChange={(e) => setTime(e.target.value)} />}</Field>
-            <button className="btn btn-quiet" disabled={!time}>
-              <Plus size={18} aria-hidden /> Add
-            </button>
-          </form>
+          <p className="text-soft">Add a sloka to set its reminders.</p>
         )}
-        <div>
-          <p className="mb-2 text-soft">Reminders each day</p>
-          <ul className="flex flex-wrap gap-2.5">
-            {slots.map((slot) => (
-              <li key={slot} className={`flex min-h-11 items-center rounded-full border border-line bg-paper pl-4 ${form.mode === "CUSTOM" ? "" : "pr-4"}`}>
-                {formatMinute(slot)}
-                {form.mode === "CUSTOM" && (
-                  <button aria-label={`Remove ${formatMinute(slot)}`} className="grid size-11 place-items-center text-soft hover:text-danger" onClick={() => save({ ...form, customTimes: form.customTimes.filter((t) => t !== slot) })}>
-                    <X size={17} aria-hidden />
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      </Section>
-
-      <Section title="Alert style">
-        <Toggle label="Sound" hint="With sound off, browsers also silence the vibration." checked={form.soundEnabled} onChange={(soundEnabled) => save({ ...form, soundEnabled })} />
-        <Toggle label="Vibration" hint="On Android. Your phone's own notification settings have the last word." checked={form.vibrationEnabled} disabled={!form.soundEnabled} onChange={(vibrationEnabled) => save({ ...form, vibrationEnabled })} />
+        <p className="text-soft">Schedules apply on all your devices.</p>
       </Section>
     </div>
   );

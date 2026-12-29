@@ -4,7 +4,8 @@ import { db } from "@/server/db";
 import type { SendPush } from "@/server/push";
 import { syncOps } from "@/server/practice";
 import { runReminders } from "@/server/reminders";
-import { add, newJourney, undo } from "./helpers";
+import { actOnSloka } from "@/server/slokas";
+import { add, addSloka, newJourney, undo } from "./helpers";
 
 /** An instant in Kolkata. */
 const ist = (date: string, time: string) => new Date(`${date}T${time}:00+05:30`);
@@ -12,7 +13,6 @@ const D = "2026-01-01";
 
 async function setup(devices = 1) {
   const j = await newJourney({ dailyTarget: 5 });
-  await db().reminderSettings.update({ where: { userId: j.userId }, data: { enabled: true } });
   for (let i = 0; i < devices; i++)
     await db().pushSubscription.create({ data: { userId: j.userId, endpoint: `https://push.test/${randomUUID()}`, p256dh: "x", auth: "y" } });
   const send = vi.fn<SendPush>(async () => {});
@@ -73,5 +73,51 @@ describe("scheduled reminders", () => {
     for (const time of ["10:00", "10:05", "10:10", "10:15", "10:20"]) await run(ist(D, time));
     expect(send).toHaveBeenCalledTimes(3);
     expect(await db().pushSubscription.findFirst({ where: { userId } })).toMatchObject({ failureCount: 3 });
+  });
+
+  it("mentions the right sloka and opens its own mala, even when two are due together", async () => {
+    const { run, send, userId, slokaId } = await setup();
+    const other = await addSloka(userId, "Hanuman Chalisa", {}, { message: "Time for Hanuman ji" });
+    await Promise.all([run(ist(D, "10:00")), run(ist(D, "10:00"))]);
+    const sent = send.mock.calls.map(([, m]) => m).sort((a, b) => a.title.localeCompare(b.title));
+    expect(sent.map((m) => [m.title, m.url])).toEqual([
+      ["Gayatri Mantra", `/practice/${slokaId}`],
+      ["Hanuman Chalisa", `/practice/${other.slokaId}`],
+    ]);
+    expect(sent[1].body).toBe("Time for Hanuman ji");
+    expect(sent[0].tag).not.toBe(sent[1].tag);
+  });
+
+  it("keeps reminding for one sloka after another is complete", async () => {
+    const { run, send, userId, journeyId } = await setup();
+    await addSloka(userId, "Hanuman Chalisa");
+    const t = ist(D, "09:55");
+    await syncOps(userId, [add(journeyId, t, 5)], t);
+    expect((await run(ist(D, "10:00"))).outcomes).toEqual({ "target-reached": 1, sent: 1 });
+    expect(send.mock.calls[0][1].title).toBe("Hanuman Chalisa");
+  });
+
+  it("follows each sloka's own schedule and switch", async () => {
+    const { run, send, userId } = await setup();
+    await addSloka(userId, "Evening", {}, { mode: "CUSTOM", customTimes: [6 * 60, 20 * 60] });
+    await addSloka(userId, "Silent", {}, { enabled: false });
+    await run(ist(D, "20:00"));
+    expect(send.mock.calls.map(([, m]) => m.title)).toEqual(["Gayatri Mantra", "Evening"]);
+    send.mockClear();
+    await run(ist("2026-01-02", "06:00"));
+    expect(send.mock.calls.map(([, m]) => m.title)).toEqual(["Evening"]);
+  });
+
+  it("rests while a sloka is paused, not started or archived", async () => {
+    const { run, send, userId, slokaId } = await setup();
+    await addSloka(userId, "Later", { startDate: "2026-01-05" });
+    const archived = await addSloka(userId, "Old");
+    await actOnSloka(userId, archived.slokaId, { action: "archive" }, ist(D, "08:00"));
+    await actOnSloka(userId, slokaId, { action: "pause" }, ist(D, "08:00"));
+    await run(ist(D, "10:00"));
+    expect(send).not.toHaveBeenCalled();
+    await actOnSloka(userId, slokaId, { action: "resume" }, ist("2026-01-02", "08:00"));
+    await run(ist("2026-01-02", "10:00"));
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

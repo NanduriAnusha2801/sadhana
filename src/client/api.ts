@@ -1,3 +1,6 @@
+/** The server refused this device: its session ended or timed out. */
+export const LOCKED_EVENT = "sadhana:locked";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -21,9 +24,7 @@ export async function api<T>(path: string, method = "GET", data?: unknown): Prom
   } catch {
     throw new ApiError("You're offline. Connect to the internet and try again.", 0);
   }
-  // A full load, so the lock screen starts without any app state.
-  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-  if (response.status === 401) window.location.assign("/unlock");
+  if (response.status === 401) window.dispatchEvent(new Event(LOCKED_EVENT));
   const payload = await response.json().catch(() => null);
   if (!response.ok) throw new ApiError(payload?.error ?? "The server didn't respond properly. Try again in a moment.", response.status);
   return payload as T;

@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { History } from "@/components/history";
-import { listArchivedJourneys } from "@/server/journeys";
-import { currentUserId } from "@/server/user";
+import { JourneyList } from "@/components/history";
+import { requirePageAccess } from "@/server/session";
+import { listHistory } from "@/server/slokas";
 
 export const metadata: Metadata = { title: "Journey" };
 
 export default async function Page() {
-  return <History archived={await listArchivedJourneys(await currentUserId())} />;
+  return <JourneyList history={await listHistory((await requirePageAccess()).userId)} />;
 }

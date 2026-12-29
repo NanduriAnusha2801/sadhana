@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { AppError } from "./errors";
-import { currentUserId } from "./user";
+import type { AppSession } from "@/generated/prisma/client";
+import { requireAccess } from "./session";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -33,4 +34,9 @@ export async function body<S extends z.ZodType>(request: Request, schema: S): Pr
   return parsed.data;
 }
 
-export const forUser = (work: (userId: string) => Promise<unknown>) => respond(async () => work(await currentUserId()));
+/** Runs a route for the signed-in person; 401 when the app is locked. */
+export const forUser = (work: (userId: string, session: AppSession | null) => Promise<unknown>) =>
+  respond(async () => {
+    const { userId, session } = await requireAccess();
+    return work(userId, session);
+  });
