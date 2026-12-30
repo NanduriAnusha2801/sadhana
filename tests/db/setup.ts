@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { isLocalDatabase } from "../../src/server/database-guard";
 
 const TEMPLATE = resolve(".pgtest/template");
 
@@ -20,6 +21,7 @@ const freePort = () =>
  */
 export default async function setup() {
   let url = process.env.TEST_DATABASE_URL;
+  if (url && !isLocalDatabase(url)) throw new Error("TEST_DATABASE_URL must be on this computer: the tests write to it.");
   let stop = () => {};
   if (!url) {
     const os = process.platform === "win32" ? "windows" : process.platform;

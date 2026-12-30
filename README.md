@@ -14,7 +14,9 @@ npm run db:deploy        # terminal 2: create the tables (first time, and after 
 npm run dev              # http://localhost:3000
 ```
 
-No PostgreSQL install is needed. To use your own or a Neon database, set `DATABASE_URL` and skip `db:local`.
+No PostgreSQL install is needed. To use your own local server, set `DATABASE_URL` and skip `db:local`.
+
+**Production is off limits from here.** Every Prisma command that opens a database, and `npm run dev`, stops unless the database is on this computer (`src/server/database-guard.ts`). Neon is migrated only by Vercel's production build. Keep Neon's address in Vercel, never in `.env`. After editing `.env`, open a new terminal: some editors copy its values into terminals when they open, and those win over the file.
 
 Offline pages are only active in a production build: `npm run build && npm start`.
 
