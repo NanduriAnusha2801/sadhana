@@ -10,6 +10,8 @@ import { Outbox, withPending } from "./outbox";
 
 const CACHE_KEY = "sadhana:snapshot:2";
 const LOCK_KEY = "sadhana:locked";
+/** Set once this device has shown a sloka, so an empty app isn't taken for a new one. */
+export const STARTED_KEY = "sadhana:started";
 const FLUSH_DELAY_MS = 400;
 const BATCH = 200;
 
@@ -46,6 +48,10 @@ interface Practice {
   undo: (slokaId: string) => boolean;
   /** Runs a server change after all waiting taps are saved. */
   mutate: (path: string, method: string, data?: unknown) => Promise<Snapshot>;
+  /** Deletes one sloka for good, with everything this device holds for it. */
+  deleteSloka: (id: string, name: string) => Promise<void>;
+  /** A passing confirmation. */
+  toast: string | null;
   notice: string | null;
   notify: (message: string | null) => void;
 }
@@ -65,6 +71,7 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
   const [online, setOnline] = useState(true);
   const [locked, setLocked] = useState(false);
   const [notice, notify] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   const outbox = useRef<Outbox | null>(null);
   const latest = useRef(snapshot);
@@ -83,6 +90,7 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
     setNow(new Date(Date.now() + skew.current));
     if (localStorage.getItem(LOCK_KEY)) return; // a reply landing after locking
     try {
+      if (next.slokas.length) localStorage.setItem(STARTED_KEY, "1");
       localStorage.setItem(CACHE_KEY, JSON.stringify(next));
     } catch {
       // Storage full: only the offline copy is lost, never a tap.
@@ -172,6 +180,37 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
       }),
     [adopt, enqueue, push],
   );
+
+  const deleteSloka = useCallback(
+    async (id: string, name: string) => {
+      const journeyId = latest.current.slokas.find((s) => s.id === id)?.journey.id;
+      try {
+        await mutate(`/api/slokas/${id}`, "DELETE", { confirm: true });
+      } catch (error) {
+        // Already deleted: elsewhere, or by a request whose reply was lost.
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
+        await enqueue(push);
+      }
+      // Anything tapped while the request was on its way goes with it.
+      outbox.current?.removeSloka(id, journeyId);
+      setPending(outbox.current?.list() ?? []);
+      if (journeyId) localStorage.removeItem(`sadhana:paused:${journeyId}`);
+      setToast(`${name} deleted.`);
+      // Reminders already on this screen would open a mala that is gone.
+      void navigator.serviceWorker
+        ?.getRegistration()
+        .then((r) => r?.getNotifications({ tag: `sadhana-${id}` }))
+        .then((shown) => shown?.forEach((n) => n.close()))
+        .catch(() => {});
+    },
+    [enqueue, mutate, push],
+  );
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   useEffect(() => {
     outbox.current = new Outbox(localStorage);
@@ -267,6 +306,8 @@ export function PracticeProvider({ initial, children }: { initial: Snapshot; chi
     count: (slokaId, amount = 1) => record(slokaId, { kind: "ADD", amount }),
     undo: (slokaId) => record(slokaId, { kind: "UNDO" }),
     mutate,
+    deleteSloka,
+    toast,
     notice,
     notify,
   };

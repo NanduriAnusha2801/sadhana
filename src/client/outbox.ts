@@ -41,6 +41,15 @@ export class Outbox {
     for (let i = 0; i < this.store.length; i++) keys.push(this.store.key(i)!);
     for (const key of keys) if (key.startsWith(PREFIX) && gone.has(key.split(":").at(-1)!)) this.store.removeItem(key);
   }
+
+  /** Forgets taps waiting for a deleted sloka, and only those. */
+  removeSloka(slokaId: string, journeyId?: string) {
+    this.remove(
+      this.list()
+        .filter((op) => op.slokaId === slokaId || (journeyId !== undefined && op.journeyId === journeyId))
+        .map((op) => op.id),
+    );
+  }
 }
 
 export type PendingSloka = SlokaData & { canUndo: boolean };

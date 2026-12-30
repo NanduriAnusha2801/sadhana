@@ -2,6 +2,7 @@ import { isComplete } from "@/lib/counting";
 import { localTime, toDbDate, type IsoDate } from "@/lib/dates";
 import { acceptsDate, isPaused } from "@/lib/journey";
 import { REMINDER_MESSAGES, reminderEligibility } from "@/lib/reminders";
+import { Prisma } from "@/generated/prisma/client";
 import { db } from "./db";
 import { pushToUser, type SendPush } from "./push";
 import { journeyParts, toJourneyData, toReminders } from "./snapshot";
@@ -11,11 +12,17 @@ const STALE_CLAIM_MS = 5 * 60_000;
 
 /**
  * Reserves a slot. Returns false if another run already sent or is sending
- * it. Failed and abandoned attempts can be claimed again.
+ * it, or the sloka was deleted since this run began. Failed and abandoned attempts can be claimed again.
  */
 async function claimSlot(slokaId: string, date: IsoDate, slot: number, now: Date): Promise<boolean> {
   const key = { slokaId, date: toDbDate(date), slot };
-  const created = await db().reminderDelivery.createMany({ data: [{ ...key, claimedAt: now }], skipDuplicates: true });
+  const created = await db()
+    .reminderDelivery.createMany({ data: [{ ...key, claimedAt: now }], skipDuplicates: true })
+    .catch((error) => {
+      // Without its sloka there is nothing to remind; carry on with the others.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") return { count: 0 };
+      throw error;
+    });
   if (created.count) return true;
   const retried = await db().reminderDelivery.updateMany({
     where: {

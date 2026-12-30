@@ -13,6 +13,7 @@ import { Counter } from "./counter";
 import { Diya } from "./diya";
 import { DayBead, Garland } from "./garland";
 import { SlokaIcon } from "./sloka-icon";
+import { SlokaMenu } from "./sloka-menu";
 
 const longDate = { weekday: "long", day: "numeric", month: "long" } as const;
 
@@ -107,7 +108,8 @@ function SlokaCard({ sloka, day }: { sloka: SlokaView; day: JourneyDay }) {
   const left = day.target - day.count;
   return (
     <article data-testid="sloka-card" aria-labelledby={`card-${sloka.id}`} className={`flex flex-col gap-5 rounded-2xl border border-line p-5 ${done ? "bg-gold/10" : "bg-paper"}`}>
-      <Link href={`/slokas/${sloka.id}`} className="flex items-center gap-4 rounded-xl">
+      <div className="flex items-start gap-2">
+      <Link href={`/slokas/${sloka.id}`} className="flex min-w-0 flex-1 items-center gap-4 rounded-xl">
         <Ring day={day} icon={sloka.icon} />
         <span className="min-w-0">
           <h3 id={`card-${sloka.id}`} className="text-2xl leading-tight break-words">
@@ -118,6 +120,8 @@ function SlokaCard({ sloka, day }: { sloka: SlokaView; day: JourneyDay }) {
           </span>
         </span>
       </Link>
+      <SlokaMenu id={sloka.id} name={sloka.name} className="-mt-1.5 -mr-2" />
+      </div>
       <div>
         <p className="flex flex-wrap items-baseline justify-between gap-x-4">
           <span>
@@ -160,6 +164,7 @@ function Rows({ title, slokas, note, action }: { title: string; slokas: SlokaVie
               </span>
             </Link>
             {action?.(s)}
+            <SlokaMenu id={s.id} name={s.name} />
           </li>
         ))}
       </ul>
@@ -237,11 +242,12 @@ function OneSloka({ sloka }: { sloka: SlokaView }) {
       <div className="grid items-center gap-x-14 gap-y-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         <header className="lg:col-start-2 lg:self-end">
           <h1 className="text-5xl leading-tight sm:text-6xl">{view.phase === "upcoming" ? "Beginning soon" : `Day ${view.dayNumber} of ${journey.totalDays}`}</h1>
-          <p className="mt-1 text-xl text-soft">
-            <Link href={`/slokas/${sloka.id}`} className="underline decoration-gold/60 underline-offset-4">
+          <div className="mt-1 flex items-center gap-1 text-xl text-soft">
+            <Link href={`/slokas/${sloka.id}`} className="min-w-0 break-words underline decoration-gold/60 underline-offset-4">
               {sloka.name}
             </Link>
-          </p>
+            <SlokaMenu id={sloka.id} name={sloka.name} className="text-base" />
+          </div>
         </header>
 
         <section aria-label="Today's chanting" className="mx-auto w-full max-w-[26rem] lg:row-span-2 lg:row-start-1 lg:max-w-none">

@@ -14,6 +14,7 @@ import { Confirm } from "./confirm";
 import { Garland, STATUS_LABEL } from "./garland";
 import { SlokaControls } from "./sloka-controls";
 import { SlokaIcon } from "./sloka-icon";
+import { SlokaMenu } from "./sloka-menu";
 
 function Stats({ view, totalDays }: { view: JourneyView; totalDays: number }) {
   const items = [
@@ -200,6 +201,9 @@ export function SlokaPage({ history }: { history: SlokaHistory }) {
   const sloka = usePractice().slokas.find((s) => s.id === history.id);
   const details = sloka ?? history;
   const last = history.earlier[0];
+  // Deleted just now, and on the way to another page.
+  const [deleted, setDeleted] = useState(false);
+  if (deleted) return null;
   return (
     <div className="space-y-12">
       <header className="flex items-start gap-4">
@@ -240,7 +244,7 @@ export function SlokaPage({ history }: { history: SlokaHistory }) {
         </>
       )}
       <EarlierJourneys journeys={history.earlier} name={details.name} />
-      <SlokaControls id={history.id} name={details.name} sloka={sloka} from={sloka?.journey ?? last ?? null} />
+      <SlokaControls id={history.id} name={details.name} sloka={sloka} from={sloka?.journey ?? last ?? null} onDeleted={() => setDeleted(true)} />
     </div>
   );
 }
@@ -248,12 +252,14 @@ export function SlokaPage({ history }: { history: SlokaHistory }) {
 /** Every sloka, archived ones included. */
 export function JourneyList({ history }: { history: SlokaHistory[] }) {
   const { slokas, today } = usePractice();
+  const router = useRouter();
+  const [deleted, setDeleted] = useState<string[]>([]);
   const active = slokas.map((s) => ({ sloka: s, earlier: history.find((h) => h.id === s.id)?.earlier ?? [] }));
-  const archived = history.filter((h) => h.archived && !slokas.some((s) => s.id === h.id));
+  const archived = history.filter((h) => h.archived && !deleted.includes(h.id) && !slokas.some((s) => s.id === h.id));
   const total = (js: JourneyData[]) => js.reduce((sum, j) => sum + buildJourneyView(j, today).totalRepetitions, 0);
-  const row = (d: { id: string; name: string; icon: string }, note: string, repetitions: number) => (
-    <li key={d.id}>
-      <Link href={`/slokas/${d.id}`} className="flex min-h-18 items-center gap-4 rounded-lg py-3">
+  const row = (d: { id: string; name: string; icon: string }, note: string, repetitions: number, isArchived = false) => (
+    <li key={d.id} className="flex items-center gap-1">
+      <Link href={`/slokas/${d.id}`} className="flex min-h-18 min-w-0 flex-1 items-center gap-4 rounded-lg py-3">
         <span className="grid w-9 shrink-0 place-items-center text-kumkum">
           <SlokaIcon name={d.icon} />
         </span>
@@ -266,6 +272,15 @@ export function JourneyList({ history }: { history: SlokaHistory[] }) {
           <span className="text-sm text-soft">repetitions</span>
         </span>
       </Link>
+      <SlokaMenu
+        id={d.id}
+        name={d.name}
+        archived={isArchived}
+        onDeleted={() => {
+          setDeleted((ids) => [...ids, d.id]);
+          router.refresh();
+        }}
+      />
     </li>
   );
   return (
@@ -284,7 +299,7 @@ export function JourneyList({ history }: { history: SlokaHistory[] }) {
       {archived.length > 0 && (
         <section>
           <h2 className="mb-3 text-3xl">Archived</h2>
-          <ul className="divide-y divide-line border-y border-line">{archived.map((h) => row(h, plural(h.earlier.length, "journey"), total(h.earlier)))}</ul>
+          <ul className="divide-y divide-line border-y border-line">{archived.map((h) => row(h, plural(h.earlier.length, "journey"), total(h.earlier), true))}</ul>
         </section>
       )}
     </div>

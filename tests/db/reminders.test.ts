@@ -4,7 +4,7 @@ import { db } from "@/server/db";
 import type { SendPush } from "@/server/push";
 import { syncOps } from "@/server/practice";
 import { runReminders } from "@/server/reminders";
-import { actOnSloka } from "@/server/slokas";
+import { actOnSloka, deleteSloka } from "@/server/slokas";
 import { add, addSloka, newJourney, undo } from "./helpers";
 
 /** An instant in Kolkata. */
@@ -119,5 +119,24 @@ describe("scheduled reminders", () => {
     await actOnSloka(userId, slokaId, { action: "resume" }, ist("2026-01-02", "08:00"));
     await run(ist("2026-01-02", "10:00"));
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("never reminds for a deleted sloka, and keeps reminding for the rest", async () => {
+    const { run, send, userId, slokaId } = await setup();
+    await addSloka(userId, "Hanuman Chalisa");
+    await run(ist(D, "10:00"));
+    await deleteSloka(userId, slokaId, ist(D, "10:30"));
+    send.mockClear();
+    await run(ist(D, "13:00"));
+    expect(send.mock.calls.map(([, m]) => m.title)).toEqual(["Hanuman Chalisa"]);
+  });
+
+  it("survives a sloka being deleted in the middle of a run", async () => {
+    const { run, send, userId } = await setup();
+    const going = await addSloka(userId, "Going");
+    await addSloka(userId, "Staying");
+    send.mockImplementationOnce(async () => void (await deleteSloka(userId, going.slokaId, ist(D, "10:00"))));
+    await run(ist(D, "10:00"));
+    expect(send.mock.calls.map(([, m]) => m.title)).toEqual(["Gayatri Mantra", "Staying"]);
   });
 });

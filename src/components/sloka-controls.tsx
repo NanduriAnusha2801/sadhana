@@ -1,5 +1,6 @@
 "use client";
 
+import { Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { usePractice, type SlokaView } from "@/client/practice";
@@ -7,13 +8,14 @@ import { addDays, formatDate } from "@/lib/dates";
 import { num, plural } from "@/lib/format";
 import type { JourneyData } from "@/lib/types";
 import { Confirm } from "./confirm";
+import { DeleteSloka } from "./delete-sloka";
 import { Field, Section } from "./form";
 import { PlanFields, usePlan } from "./plan-fields";
 
 type Dialog = "pause" | "extend" | "reset-today" | "restart" | "archive" | "delete";
 
 /** Pausing to deleting. Every action names, and reaches, this sloka alone. */
-export function SlokaControls({ id, name, sloka, from }: { id: string; name: string; sloka?: SlokaView; from: JourneyData | null }) {
+export function SlokaControls({ id, name, sloka, from, onDeleted }: { id: string; name: string; sloka?: SlokaView; from: JourneyData | null; onDeleted: () => void }) {
   const { mutate, today } = usePractice();
   const router = useRouter();
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -45,19 +47,6 @@ export function SlokaControls({ id, name, sloka, from }: { id: string; name: str
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusy(false);
-    }
-  }
-
-  async function remove() {
-    setBusy(true);
-    setError(null);
-    try {
-      await mutate(`/api/slokas/${id}`, "DELETE", { confirm: true });
-      router.replace("/journey");
-      router.refresh();
-    } catch (e) {
-      setError((e as Error).message);
       setBusy(false);
     }
   }
@@ -101,7 +90,7 @@ export function SlokaControls({ id, name, sloka, from }: { id: string; name: str
           </button>
         )}
         <button className="btn btn-danger justify-start sm:justify-center" onClick={() => show("delete")}>
-          Delete
+          <Trash2 size={18} aria-hidden /> Delete Sloka
         </button>
       </div>
       <p role="status" className="font-medium text-kumkum empty:hidden">
@@ -156,10 +145,18 @@ export function SlokaControls({ id, name, sloka, from }: { id: string; name: str
       <Confirm {...shared} open={dialog === "archive"} tone="main" title={`Archive ${name}?`} action="Archive" onConfirm={() => act({ action: "archive" }, "Archived.")}>
         <p>It leaves today&apos;s practices and stops reminding you. Its full history stays here, and you can begin it again whenever you like.</p>
       </Confirm>
-      <Confirm {...shared} open={dialog === "delete"} title={`Delete ${name} for good?`} action="Delete sloka" onConfirm={remove}>
-        <p>Every journey and count of this sloka will be erased, along with its reminders. This can&apos;t be undone. Your other slokas aren&apos;t affected.</p>
-        {sloka && <p>To stop practising it but keep the history, archive it instead.</p>}
-      </Confirm>
+      {dialog === "delete" && (
+        <DeleteSloka
+          id={id}
+          name={name}
+          onClose={close}
+          onDeleted={() => {
+            onDeleted();
+            router.replace("/journey");
+            router.refresh();
+          }}
+        />
+      )}
     </Section>
   );
 }

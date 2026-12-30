@@ -68,4 +68,12 @@ describe("optimistic count", () => {
     expect(shown(sloka(10), ops)).toBe(12);
     expect(shown(sloka(50, [], "k"), ops)).toBe(51);
   });
+
+  it("forgets only the deleted sloka's waiting taps, including ones saved before slokas had ids", () => {
+    const box = new Outbox(store);
+    const theirs = { ...tap(), slokaId: "b", journeyId: "k" };
+    for (const op of [{ ...tap(), slokaId: "a" }, theirs, tap(), { ...undo(), slokaId: "a" }]) box.add(op);
+    box.removeSloka("a", "j");
+    expect(box.list()).toEqual([theirs]);
+  });
 });

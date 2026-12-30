@@ -1,6 +1,7 @@
 "use client";
 
 import { Bell, CalendarDays, CircleDot, House, Settings, X } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
@@ -22,7 +23,7 @@ const isCurrent = (path: string, href: string) => path === href || (href !== "/"
 
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
-  const { online, waiting, notice, notify, locked, security } = usePractice();
+  const { online, waiting, notice, notify, locked, security, toast } = usePractice();
   if (locked) return <LockScreen />;
   return (
     <div className="lg:grid lg:grid-cols-[15rem_1fr]">
@@ -72,6 +73,15 @@ export function Shell({ children }: { children: ReactNode }) {
           </Link>
         ))}
       </nav>
+      <div role="status" className="pointer-events-none fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 grid place-items-center px-5 lg:bottom-8">
+        <AnimatePresence>
+          {toast && (
+            <motion.p key={toast} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="max-w-md rounded-full bg-ink px-6 py-3 break-words text-ground shadow-lg">
+              {toast}
+            </motion.p>
+          )}
+        </AnimatePresence>
+      </div>
       <AutoLock />
       <PwaSetup />
     </div>
